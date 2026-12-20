@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SameCode — Free room calls</title>
+  <meta name="description" content="Create a free call room, share the code, and talk with anyone who has the same code." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%23121410'/><text x='32' y='42' text-anchor='middle' font-size='28' fill='%23e8a838' font-family='Georgia'>S</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="./">
+      <span class="brand-mark">SC</span>
+      <span class="brand-name">SameCode</span>
+    </a>
+    <p class="topbar-note">Free calls. No account. Same code, same room.</p>
+  </header>
+
+  <main>
+    <section id="home" class="panel home">
+      <div class="hero">
+        <p class="eyebrow">Private room calls</p>
+        <h1>Make a room.<br />Share the code.<br />Get on the call.</h1>
+        <p class="lede">Anyone with the same code can join. Video and voice stay between the people in the room.</p>
+      </div>
+
+      <div class="actions">
+        <label class="field">
+          <span>Your name</span>
+          <input id="name-input" type="text" maxlength="24" placeholder="Alex" autocomplete="nickname" />
+        </label>
+
+        <div class="action-grid">
+          <article class="card">
+            <h2>Create a room</h2>
+            <p>Get a short code. Send it to whoever should join.</p>
+            <button id="create-btn" class="btn btn-primary" type="button">Create room</button>
+          </article>
+
+          <article class="card">
+            <h2>Join with a code</h2>
+            <p>Type the code you were given and hop on the call.</p>
+            <form id="join-form" class="join-form">
+              <input id="code-input" type="text" maxlength="8" placeholder="K7M2QP" autocomplete="off" spellcheck="false" />
+              <button class="btn btn-secondary" type="submit">Join call</button>
+            </form>
+          </article>
+        </div>
+
+        <p id="home-error" class="error" hidden></p>
+      </div>
+    </section>
+
+    <section id="call" class="panel call" hidden>
+      <div class="call-head">
+        <div>
+          <p class="eyebrow">Room code</p>
+          <div class="code-row">
+            <strong id="room-code" class="room-code">------</strong>
+            <button id="copy-btn" class="btn btn-ghost" type="button">Copy code</button>
+            <button id="copy-link-btn" class="btn btn-ghost" type="button">Copy link</button>
+          </div>
+        </div>
+        <p id="status-line" class="status-line">Connecting…</p>
+      </div>
+
+      <div id="video-grid" class="video-grid"></div>
+
+      <div class="controls">
+        <button id="mute-btn" class="ctrl" type="button" aria-pressed="false">Mute</button>
+        <button id="cam-btn" class="ctrl" type="button" aria-pressed="false">Camera off</button>
+        <button id="leave-btn" class="ctrl ctrl-leave" type="button">Leave</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
