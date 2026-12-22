@@ -237,6 +237,10 @@ input:focus {
   margin: 14px 0 0;
 }
 
+.call-error {
+  text-align: center;
+}
+
 .call {
   padding-top: 8px;
 }
@@ -296,6 +300,13 @@ input:focus {
   transform: scaleX(-1);
 }
 
+.tile.sharing video,
+.tile.local.sharing video {
+  object-fit: contain;
+  transform: none;
+  background: #070907;
+}
+
 .tile-name {
   position: absolute;
   left: 12px;
@@ -318,6 +329,7 @@ input:focus {
 .controls {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 18px;
 }
@@ -333,6 +345,11 @@ input:focus {
 .ctrl[aria-pressed="true"] {
   background: #3d2a22;
   color: #ffd2c8;
+}
+
+.ctrl-share[aria-pressed="true"] {
+  background: #2f4a28;
+  color: #d7f0c4;
 }
 
 .ctrl-leave {
@@ -354,5 +371,10 @@ input:focus {
 
   .join-form {
     grid-template-columns: 1fr;
+  }
+
+  .ctrl {
+    min-width: 108px;
+    padding: 12px 14px;
   }
 }
