@@ -17,20 +17,27 @@
   const copyLinkBtn = document.getElementById("copy-link-btn");
   const muteBtn = document.getElementById("mute-btn");
   const camBtn = document.getElementById("cam-btn");
+  const shareBtn = document.getElementById("share-btn");
   const leaveBtn = document.getElementById("leave-btn");
+  const callError = document.getElementById("call-error");
 
   const state = {
     name: "",
     code: "",
     isHost: false,
     peer: null,
+    cameraStream: null,
     localStream: null,
+    screenStream: null,
     hostConn: null,
     dataConns: new Map(),
     mediaCalls: new Map(),
     members: new Map(),
+    sharingPeers: new Set(),
     muted: false,
     cameraOff: false,
+    sharing: false,
+    shareBusy: false,
   };
 
   nameInput.value = localStorage.getItem("samecode-name") || "";
@@ -52,12 +59,18 @@
   });
   muteBtn.addEventListener("click", toggleMute);
   camBtn.addEventListener("click", toggleCamera);
+  shareBtn.addEventListener("click", toggleScreenShare);
   leaveBtn.addEventListener("click", () => leaveRoom(true));
   window.addEventListener("beforeunload", () => leaveRoom(false));
 
   function showError(message) {
     homeError.hidden = !message;
     homeError.textContent = message || "";
+  }
+
+  function showCallError(message) {
+    callError.hidden = !message;
+    callError.textContent = message || "";
   }
 
   function setStatus(message) {
@@ -115,6 +128,7 @@
 
   async function startRoom({ create }) {
     showError("");
+    showCallError("");
     if (typeof Peer === "undefined") {
       showError("The call library did not load. Refresh the page and try again.");
       return;
@@ -131,11 +145,13 @@
     localStorage.setItem("samecode-name", nameInput.value.trim());
 
     try {
-      state.localStream = await getMedia();
+      state.cameraStream = await getMedia();
+      state.localStream = state.cameraStream;
       state.code = code;
       state.isHost = create;
       state.muted = false;
-      state.cameraOff = !state.localStream.getVideoTracks().length;
+      state.sharing = false;
+      state.cameraOff = !state.cameraStream.getVideoTracks().length;
       updateControlButtons();
 
       if (create) {
@@ -195,7 +211,7 @@
       const timer = setTimeout(() => reject(new Error("No room found with that code. Check the code and try again.")), 10000);
       conn.on("open", () => {
         clearTimeout(timer);
-        conn.send({ type: "hello", name: state.name });
+        conn.send({ type: "hello", name: state.name, sharing: state.sharing });
         resolve();
       });
       conn.on("error", () => {
@@ -246,17 +262,28 @@
     });
   }
 
+  function sharingList() {
+    const ids = [...state.sharingPeers];
+    if (state.sharing && state.peer?.id) ids.push(state.peer.id);
+    return ids;
+  }
+
   function onGuestMessage(conn, message) {
     if (!message || typeof message !== "object") return;
     if (message.type === "hello") {
       const name = String(message.name || "Guest").slice(0, 24);
       state.members.set(conn.peer, name);
+      setPeerSharing(conn.peer, Boolean(message.sharing));
       const others = [...state.members.entries()]
         .filter(([id]) => id !== conn.peer)
-        .map(([id, memberName]) => ({ id, name: memberName }));
-      conn.send({ type: "welcome", peers: others });
-      broadcast({ type: "peer-joined", id: conn.peer, name }, conn.peer);
+        .map(([id, memberName]) => ({ id, name: memberName, sharing: state.sharingPeers.has(id) || (id === state.peer?.id && state.sharing) }));
+      conn.send({ type: "welcome", peers: others, sharing: sharingList() });
+      broadcast({ type: "peer-joined", id: conn.peer, name, sharing: Boolean(message.sharing) }, conn.peer);
       refreshStatus();
+    }
+    if (message.type === "sharing") {
+      setPeerSharing(conn.peer, Boolean(message.on));
+      broadcast({ type: "sharing", id: conn.peer, on: Boolean(message.on) }, conn.peer);
     }
   }
 
@@ -270,12 +297,15 @@
     if (message.type === "welcome") {
       for (const person of message.peers || []) {
         state.members.set(person.id, person.name || "Guest");
+        setPeerSharing(person.id, Boolean(person.sharing));
         callPeer(person.id);
       }
+      for (const id of message.sharing || []) setPeerSharing(id, true);
       refreshStatus();
     }
     if (message.type === "peer-joined") {
       state.members.set(message.id, message.name || "Guest");
+      setPeerSharing(message.id, Boolean(message.sharing));
       refreshStatus();
     }
     if (message.type === "peer-left") {
@@ -285,30 +315,46 @@
       state.members.set(message.id, message.name || "Guest");
       updateTileName(message.id, message.name || "Guest");
     }
+    if (message.type === "sharing") {
+      setPeerSharing(message.id, Boolean(message.on));
+    }
   }
 
   function callPeer(peerId) {
     if (!state.peer || peerId === state.peer.id || state.mediaCalls.has(peerId)) return;
     const call = state.peer.call(peerId, state.localStream, {
-      metadata: { name: state.name },
+      metadata: { name: state.name, sharing: state.sharing },
     });
     if (call) attachMediaCall(call, false);
   }
 
   function attachMediaCall(call, incoming) {
     const peerId = call.peer;
+    const previous = state.mediaCalls.get(peerId);
     state.mediaCalls.set(peerId, call);
     if (incoming && call.metadata?.name) {
       state.members.set(peerId, String(call.metadata.name).slice(0, 24));
     }
+    if (call.metadata?.sharing) setPeerSharing(peerId, true);
     const remoteName = state.members.get(peerId) || "Guest";
 
     call.on("stream", (stream) => {
       upsertRemoteTile(peerId, stream, state.members.get(peerId) || remoteName);
       refreshStatus();
     });
-    call.on("close", () => dropMember(peerId, false));
-    call.on("error", () => dropMember(peerId, false));
+    call.on("close", () => {
+      if (state.mediaCalls.get(peerId) === call) dropMember(peerId, false);
+    });
+    call.on("error", () => {
+      if (state.mediaCalls.get(peerId) === call) dropMember(peerId, false);
+    });
+    if (previous && previous !== call) {
+      try {
+        previous.close();
+      } catch {
+        /* already closed */
+      }
+    }
   }
 
   function broadcast(message, exceptId) {
@@ -317,13 +363,23 @@
     }
   }
 
+  function sendSharingState() {
+    const payload = { type: "sharing", on: state.sharing };
+    if (state.isHost) {
+      broadcast({ type: "sharing", id: state.peer?.id, on: state.sharing });
+    } else if (state.hostConn?.open) {
+      state.hostConn.send(payload);
+    }
+  }
+
   function dropMember(peerId, notifyHost = true) {
     if (!peerId || peerId === state.peer?.id) return;
     state.members.delete(peerId);
+    state.sharingPeers.delete(peerId);
     const call = state.mediaCalls.get(peerId);
     if (call) {
-      call.close();
       state.mediaCalls.delete(peerId);
+      call.close();
     }
     const conn = state.dataConns.get(peerId);
     if (conn) {
@@ -336,14 +392,22 @@
   }
 
   function addLocalTile() {
-    upsertTile("local", state.localStream, `${state.name} (you)`, true);
+    upsertTile("local", state.localStream, localTileName(), true);
     const video = document.querySelector("#tile-local video");
     if (video) video.muted = true;
     updateLocalFallback();
   }
 
+  function localTileName() {
+    return state.sharing ? `${state.name} (you, sharing)` : `${state.name} (you)`;
+  }
+
   function upsertRemoteTile(peerId, stream, name) {
-    upsertTile(peerId, stream, name, false);
+    upsertTile(peerId, stream, remoteTileName(peerId, name), false);
+  }
+
+  function remoteTileName(peerId, name) {
+    return state.sharingPeers.has(peerId) ? `${name} (sharing)` : name;
   }
 
   function upsertTile(id, stream, name, local) {
@@ -360,11 +424,24 @@
     video.muted = local;
     video.play().catch(() => {});
     tile.querySelector(".tile-name").textContent = name;
+    const sharing = local ? state.sharing : state.sharingPeers.has(id);
+    tile.classList.toggle("sharing", sharing);
   }
 
   function updateTileName(peerId, name) {
     const tile = document.getElementById(`tile-${peerId}`);
-    if (tile) tile.querySelector(".tile-name").textContent = name;
+    if (tile) tile.querySelector(".tile-name").textContent = remoteTileName(peerId, name);
+  }
+
+  function setPeerSharing(peerId, sharing) {
+    if (!peerId || peerId === state.peer?.id) return;
+    if (sharing) state.sharingPeers.add(peerId);
+    else state.sharingPeers.delete(peerId);
+    const tile = document.getElementById(`tile-${peerId}`);
+    if (!tile) return;
+    tile.classList.toggle("sharing", sharing);
+    const name = state.members.get(peerId) || "Guest";
+    tile.querySelector(".tile-name").textContent = remoteTileName(peerId, name);
   }
 
   function removeTile(peerId) {
@@ -375,10 +452,16 @@
     const tile = document.getElementById("tile-local");
     if (!tile) return;
     const fallback = tile.querySelector(".tile-fallback");
-    fallback.hidden = !state.cameraOff;
+    fallback.hidden = state.sharing || !state.cameraOff;
+    tile.classList.toggle("sharing", state.sharing);
+    tile.querySelector(".tile-name").textContent = localTileName();
   }
 
   function refreshStatus() {
+    if (state.sharing) {
+      setStatus("You are sharing your screen");
+      return;
+    }
     const count = Math.max(state.members.size, videoGrid.children.length);
     if (count <= 1) {
       setStatus(state.isHost ? "Waiting for someone with this code…" : "Waiting for others…");
@@ -389,14 +472,14 @@
 
   function toggleMute() {
     state.muted = !state.muted;
-    state.localStream?.getAudioTracks().forEach((track) => {
+    state.cameraStream?.getAudioTracks().forEach((track) => {
       track.enabled = !state.muted;
     });
     updateControlButtons();
   }
 
   function toggleCamera() {
-    const tracks = state.localStream?.getVideoTracks() || [];
+    const tracks = state.cameraStream?.getVideoTracks() || [];
     if (!tracks.length) return;
     state.cameraOff = !state.cameraOff;
     tracks.forEach((track) => {
@@ -406,11 +489,151 @@
     updateLocalFallback();
   }
 
+  function canShareScreen() {
+    return Boolean(navigator.mediaDevices?.getDisplayMedia);
+  }
+
+  function buildOutboundStream(videoTrack) {
+    const stream = new MediaStream();
+    state.cameraStream?.getAudioTracks().forEach((track) => stream.addTrack(track));
+    if (videoTrack) stream.addTrack(videoTrack);
+    return stream;
+  }
+
+  function videoSender(pc) {
+    const senders = pc.getSenders();
+    return senders.find((sender) => sender.track?.kind === "video")
+      || senders.find((sender) => {
+        const transceiver = pc.getTransceivers?.().find((item) => item.sender === sender);
+        return transceiver?.receiver?.track?.kind === "video";
+      });
+  }
+
+  async function replaceOutgoingVideo(track) {
+    let needsRecall = false;
+    for (const call of state.mediaCalls.values()) {
+      const pc = call.peerConnection;
+      if (!pc) {
+        needsRecall = true;
+        continue;
+      }
+      const sender = videoSender(pc);
+      try {
+        if (sender) {
+          await sender.replaceTrack(track || null);
+        } else if (track) {
+          pc.addTrack(track, state.localStream);
+          needsRecall = true;
+        }
+      } catch {
+        needsRecall = true;
+      }
+    }
+    if (needsRecall) recallAllPeers();
+  }
+
+  function recallAllPeers() {
+    const ids = [...state.mediaCalls.keys()];
+    for (const peerId of ids) {
+      const old = state.mediaCalls.get(peerId);
+      state.mediaCalls.delete(peerId);
+      try {
+        old?.close();
+      } catch {
+        /* already closed */
+      }
+      callPeer(peerId);
+    }
+  }
+
+  async function toggleScreenShare() {
+    if (state.shareBusy) return;
+    showCallError("");
+    if (state.sharing) {
+      await stopScreenShare();
+      return;
+    }
+    await startScreenShare();
+  }
+
+  async function startScreenShare() {
+    if (!canShareScreen()) {
+      showCallError("This browser cannot share a screen. Try Chrome, Edge, or Firefox on a computer.");
+      return;
+    }
+
+    state.shareBusy = true;
+    shareBtn.disabled = true;
+    try {
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { cursor: "always" },
+        audio: false,
+      });
+      const screenTrack = screenStream.getVideoTracks()[0];
+      if (!screenTrack) {
+        screenStream.getTracks().forEach((track) => track.stop());
+        showCallError("No screen was available to share.");
+        return;
+      }
+
+      state.screenStream = screenStream;
+      state.sharing = true;
+      screenTrack.addEventListener("ended", () => {
+        stopScreenShare();
+      });
+
+      state.localStream = buildOutboundStream(screenTrack);
+      await replaceOutgoingVideo(screenTrack);
+      addLocalTile();
+      sendSharingState();
+      updateControlButtons();
+      refreshStatus();
+    } catch (error) {
+      const name = error?.name || "";
+      if (name === "NotAllowedError" || name === "AbortError") {
+        showCallError("Screen share was cancelled or blocked.");
+      } else if (name === "NotFoundError") {
+        showCallError("No screen was available to share.");
+      } else if (name === "NotSupportedError" || name === "TypeError") {
+        showCallError("This browser cannot share a screen. Try Chrome, Edge, or Firefox on a computer.");
+      } else {
+        showCallError(error?.message || "Could not start screen share.");
+      }
+    } finally {
+      state.shareBusy = false;
+      shareBtn.disabled = false;
+    }
+  }
+
+  async function stopScreenShare() {
+    if (!state.sharing && !state.screenStream) return;
+    const screen = state.screenStream;
+    state.screenStream = null;
+    state.sharing = false;
+    screen?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
+
+    const cameraTrack = state.cameraStream?.getVideoTracks()[0] || null;
+    if (cameraTrack) cameraTrack.enabled = !state.cameraOff;
+    state.localStream = buildOutboundStream(cameraTrack);
+    await replaceOutgoingVideo(cameraTrack);
+    addLocalTile();
+    sendSharingState();
+    updateControlButtons();
+    updateLocalFallback();
+    refreshStatus();
+    showCallError("");
+  }
+
   function updateControlButtons() {
     muteBtn.setAttribute("aria-pressed", String(state.muted));
     muteBtn.textContent = state.muted ? "Unmute" : "Mute";
     camBtn.setAttribute("aria-pressed", String(state.cameraOff));
     camBtn.textContent = state.cameraOff ? "Camera on" : "Camera off";
+    shareBtn.setAttribute("aria-pressed", String(state.sharing));
+    shareBtn.textContent = state.sharing ? "Stop sharing" : "Share screen";
   }
 
   async function copyText(text, button, resetLabel) {
@@ -425,21 +648,36 @@
     }
   }
 
+  function stopStream(stream) {
+    stream?.getTracks().forEach((track) => track.stop());
+  }
+
   function leaveRoom(showHome) {
     for (const call of state.mediaCalls.values()) call.close();
     for (const conn of state.dataConns.values()) conn.close();
     state.hostConn?.close();
     state.peer?.destroy();
-    state.localStream?.getTracks().forEach((track) => track.stop());
+    state.sharing = false;
+    state.shareBusy = false;
+    stopStream(state.screenStream);
+    stopStream(state.cameraStream);
+    if (state.localStream && state.localStream !== state.cameraStream) stopStream(state.localStream);
 
     state.peer = null;
+    state.cameraStream = null;
     state.localStream = null;
+    state.screenStream = null;
     state.hostConn = null;
     state.dataConns.clear();
     state.mediaCalls.clear();
     state.members.clear();
+    state.sharingPeers.clear();
     state.code = "";
+    state.muted = false;
+    state.cameraOff = false;
     videoGrid.innerHTML = "";
+    showCallError("");
+    updateControlButtons();
 
     if (showHome) {
       callEl.hidden = true;
