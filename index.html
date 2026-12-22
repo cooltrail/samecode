@@ -27,7 +27,7 @@
       <div class="hero">
         <p class="eyebrow">Private room calls</p>
         <h1>Make a room.<br />Share the code.<br />Get on the call.</h1>
-        <p class="lede">Anyone with the same code can join. Video and voice stay between the people in the room.</p>
+        <p class="lede">Anyone with the same code can join. Video, voice, and screen share stay between the people in the room.</p>
       </div>
 
       <div class="actions">
@@ -72,9 +72,12 @@
 
       <div id="video-grid" class="video-grid"></div>
 
+      <p id="call-error" class="error call-error" hidden></p>
+
       <div class="controls">
         <button id="mute-btn" class="ctrl" type="button" aria-pressed="false">Mute</button>
         <button id="cam-btn" class="ctrl" type="button" aria-pressed="false">Camera off</button>
+        <button id="share-btn" class="ctrl ctrl-share" type="button" aria-pressed="false">Share screen</button>
         <button id="leave-btn" class="ctrl ctrl-leave" type="button">Leave</button>
       </div>
     </section>
