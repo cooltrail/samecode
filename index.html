@@ -27,7 +27,7 @@
       <div class="hero">
         <p class="eyebrow">Private room calls</p>
         <h1>Make a room.<br />Share the code.<br />Get on the call.</h1>
-        <p class="lede">Anyone with the same code can join. Video, voice, and screen share stay between the people in the room.</p>
+        <p class="lede">Anyone with the same code can join. Video, voice, chat, and screen share stay between the people in the room.</p>
       </div>
 
       <div class="actions">
@@ -51,8 +51,7 @@
               <button class="btn btn-secondary" type="submit">Join call</button>
             </form>
           </article>
-        </div>
-
+          </div>
         <p id="home-error" class="error" hidden></p>
       </div>
     </section>
@@ -70,15 +69,51 @@
         <p id="status-line" class="status-line">Connecting…</p>
       </div>
 
-      <div id="video-grid" class="video-grid"></div>
+      <div class="call-body">
+        <div class="call-stage">
+          <div id="video-grid" class="video-grid"></div>
 
-      <p id="call-error" class="error call-error" hidden></p>
+          <p id="call-error" class="error call-error" hidden></p>
 
-      <div class="controls">
-        <button id="mute-btn" class="ctrl" type="button" aria-pressed="false">Mute</button>
-        <button id="cam-btn" class="ctrl" type="button" aria-pressed="false">Camera off</button>
-        <button id="share-btn" class="ctrl ctrl-share" type="button" aria-pressed="false">Share screen</button>
-        <button id="leave-btn" class="ctrl ctrl-leave" type="button">Leave</button>
+          <div class="controls">
+            <button id="mute-btn" class="ctrl" type="button" aria-pressed="false">Mute</button>
+            <button id="cam-btn" class="ctrl" type="button" aria-pressed="false">Camera off</button>
+            <button id="share-btn" class="ctrl ctrl-share" type="button" aria-pressed="false">Share screen</button>
+            <button id="chat-btn" class="ctrl ctrl-chat" type="button" aria-pressed="false">
+              Chat
+              <span id="chat-badge" class="chat-badge" hidden>0</span>
+            </button>
+            <button id="leave-btn" class="ctrl ctrl-leave" type="button">Leave</button>
+          </div>
+        </div>
+
+        <aside id="chat-panel" class="chat-panel" hidden>
+          <div class="chat-head">
+            <div>
+              <p class="eyebrow">In this room</p>
+              <h2 id="chat-title">Room chat</h2>
+            </div>
+            <button id="chat-close-btn" class="btn btn-ghost chat-close" type="button">Close</button>
+          </div>
+
+          <div class="chat-tabs" role="tablist" aria-label="Chat type">
+            <button id="chat-tab-room" class="chat-tab" type="button" role="tab" aria-selected="true">Room</button>
+            <button id="chat-tab-private" class="chat-tab" type="button" role="tab" aria-selected="false">Private</button>
+          </div>
+
+          <div id="chat-people" class="chat-people" hidden></div>
+          <p id="chat-private-banner" class="chat-private-banner" hidden></p>
+
+          <div id="chat-log" class="chat-log" role="log" aria-live="polite"></div>
+
+          <div id="sticker-picker" class="sticker-picker" hidden></div>
+
+          <form id="chat-form" class="chat-form">
+            <button id="sticker-btn" class="btn btn-ghost sticker-toggle" type="button" aria-expanded="false" aria-controls="sticker-picker">Stickers</button>
+            <input id="chat-input" type="text" maxlength="400" placeholder="Message everyone" autocomplete="off" />
+            <button class="btn btn-primary chat-send" type="submit">Send</button>
+          </form>
+        </aside>
       </div>
     </section>
   </main>
