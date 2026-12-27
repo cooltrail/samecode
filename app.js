@@ -3,6 +3,15 @@
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const MAX_PEOPLE = 6;
   const MAX_CHAT_TEXT = 400;
+  const MAX_STATUS_TEXT = 40;
+  const STATUS_PRESETS = [
+    "I'm studying",
+    "I'm gaming",
+    "Be right back",
+    "I'm working",
+    "On a break",
+    "Listening",
+  ];
   const STICKERS = [
     { id: "wave", emoji: "👋", label: "Wave" },
     { id: "heart", emoji: "❤️", label: "Heart" },
@@ -34,6 +43,7 @@
   const muteBtn = document.getElementById("mute-btn");
   const camBtn = document.getElementById("cam-btn");
   const shareBtn = document.getElementById("share-btn");
+  const statusBtn = document.getElementById("status-btn");
   const chatBtn = document.getElementById("chat-btn");
   const chatBadge = document.getElementById("chat-badge");
   const leaveBtn = document.getElementById("leave-btn");
@@ -43,6 +53,7 @@
   const chatCloseBtn = document.getElementById("chat-close-btn");
   const chatTabRoom = document.getElementById("chat-tab-room");
   const chatTabPrivate = document.getElementById("chat-tab-private");
+  const roomPeople = document.getElementById("room-people");
   const chatPeople = document.getElementById("chat-people");
   const chatPrivateBanner = document.getElementById("chat-private-banner");
   const chatLog = document.getElementById("chat-log");
@@ -50,6 +61,13 @@
   const stickerBtn = document.getElementById("sticker-btn");
   const chatForm = document.getElementById("chat-form");
   const chatInput = document.getElementById("chat-input");
+  const statusPanel = document.getElementById("status-panel");
+  const statusCloseBtn = document.getElementById("status-close-btn");
+  const statusCurrent = document.getElementById("status-current");
+  const statusPresets = document.getElementById("status-presets");
+  const statusForm = document.getElementById("status-form");
+  const statusInput = document.getElementById("status-input");
+  const statusClearBtn = document.getElementById("status-clear-btn");
 
   const state = {
     name: "",
@@ -63,6 +81,8 @@
     dataConns: new Map(),
     mediaCalls: new Map(),
     members: new Map(),
+    statuses: new Map(),
+    status: "",
     sharingPeers: new Set(),
     muted: false,
     cameraOff: false,
@@ -76,15 +96,19 @@
     seenChatIds: new Set(),
     unreadRoom: 0,
     unreadPrivate: new Map(),
+    statusOpen: false,
   };
 
   nameInput.value = localStorage.getItem("samecode-name") || "";
+  state.status = sanitizeStatus(localStorage.getItem("samecode-status") || "");
 
   const params = new URLSearchParams(location.search);
   const linkedRoom = (params.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (linkedRoom) codeInput.value = linkedRoom;
 
   renderStickerPicker();
+  renderStatusPresets();
+  refreshStatusUi();
 
   createBtn.addEventListener("click", () => startRoom({ create: true }));
   joinForm.addEventListener("submit", (event) => {
@@ -100,6 +124,16 @@
   muteBtn.addEventListener("click", toggleMute);
   camBtn.addEventListener("click", toggleCamera);
   shareBtn.addEventListener("click", toggleScreenShare);
+  statusBtn.addEventListener("click", toggleStatusPanel);
+  statusCloseBtn.addEventListener("click", () => setStatusOpen(false));
+  statusPanel.addEventListener("click", (event) => {
+    if (event.target === statusPanel) setStatusOpen(false);
+  });
+  statusForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    applyLocalStatus(statusInput.value);
+  });
+  statusClearBtn.addEventListener("click", () => applyLocalStatus(""));
   chatBtn.addEventListener("click", toggleChatPanel);
   chatCloseBtn.addEventListener("click", () => setChatOpen(false));
   chatTabRoom.addEventListener("click", () => setChatMode("room"));
@@ -112,6 +146,9 @@
   leaveBtn.addEventListener("click", () => leaveRoom(true));
   window.addEventListener("beforeunload", () => leaveRoom(false));
   window.addEventListener("resize", syncChatLayout);
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.statusOpen) setStatusOpen(false);
+  });
 
   function showError(message) {
     homeError.hidden = !message;
@@ -147,6 +184,19 @@
   function displayName() {
     const typed = nameInput.value.trim();
     return typed || "Guest";
+  }
+
+  function sanitizeStatus(value) {
+    return String(value || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_STATUS_TEXT);
+  }
+
+  function statusOf(peerId) {
+    if (!peerId) return "";
+    if (peerId === state.peer?.id || peerId === "local") return state.status;
+    return state.statuses.get(peerId) || "";
   }
 
   function isPhoneLayout() {
@@ -272,7 +322,7 @@
       const timer = setTimeout(() => reject(new Error("No room found with that code. Check the code and try again.")), 20000);
       conn.on("open", () => {
         clearTimeout(timer);
-        conn.send({ type: "hello", name: state.name, sharing: state.sharing });
+        conn.send({ type: "hello", name: state.name, sharing: state.sharing, status: state.status });
         resolve();
       });
       conn.on("error", () => {
@@ -333,19 +383,31 @@
     if (!message || typeof message !== "object") return;
     if (message.type === "hello") {
       const name = String(message.name || "Guest").slice(0, 24);
+      const status = sanitizeStatus(message.status);
       state.members.set(conn.peer, name);
+      setPeerStatus(conn.peer, status);
       setPeerSharing(conn.peer, Boolean(message.sharing));
       const others = [...state.members.entries()]
         .filter(([id]) => id !== conn.peer)
-        .map(([id, memberName]) => ({ id, name: memberName, sharing: state.sharingPeers.has(id) || (id === state.peer?.id && state.sharing) }));
+        .map(([id, memberName]) => ({
+          id,
+          name: memberName,
+          sharing: state.sharingPeers.has(id) || (id === state.peer?.id && state.sharing),
+          status: statusOf(id),
+        }));
       conn.send({ type: "welcome", peers: others, sharing: sharingList() });
-      broadcast({ type: "peer-joined", id: conn.peer, name, sharing: Boolean(message.sharing) }, conn.peer);
+      broadcast({ type: "peer-joined", id: conn.peer, name, sharing: Boolean(message.sharing), status }, conn.peer);
       refreshStatus();
       refreshChatUi();
     }
     if (message.type === "sharing") {
       setPeerSharing(conn.peer, Boolean(message.on));
       broadcast({ type: "sharing", id: conn.peer, on: Boolean(message.on) }, conn.peer);
+    }
+    if (message.type === "status") {
+      const status = sanitizeStatus(message.status);
+      setPeerStatus(conn.peer, status);
+      broadcast({ type: "status", id: conn.peer, status }, conn.peer);
     }
     if (message.type === "chat") {
       routeChat(message, conn.peer);
@@ -362,6 +424,7 @@
     if (message.type === "welcome") {
       for (const person of message.peers || []) {
         state.members.set(person.id, person.name || "Guest");
+        setPeerStatus(person.id, person.status);
         setPeerSharing(person.id, Boolean(person.sharing));
         callPeer(person.id);
       }
@@ -371,6 +434,7 @@
     }
     if (message.type === "peer-joined") {
       state.members.set(message.id, message.name || "Guest");
+      setPeerStatus(message.id, message.status);
       setPeerSharing(message.id, Boolean(message.sharing));
       refreshStatus();
       refreshChatUi();
@@ -386,6 +450,9 @@
     if (message.type === "sharing") {
       setPeerSharing(message.id, Boolean(message.on));
     }
+    if (message.type === "status") {
+      setPeerStatus(message.id, message.status);
+    }
     if (message.type === "chat") {
       receiveChat(sanitizeChat(message, message.from));
     }
@@ -394,7 +461,7 @@
   function callPeer(peerId) {
     if (!state.peer || peerId === state.peer.id || state.mediaCalls.has(peerId)) return;
     const call = state.peer.call(peerId, state.localStream, {
-      metadata: { name: state.name, sharing: state.sharing },
+      metadata: { name: state.name, sharing: state.sharing, status: state.status },
     });
     if (call) attachMediaCall(call, false);
   }
@@ -406,6 +473,7 @@
     if (incoming && call.metadata?.name) {
       state.members.set(peerId, String(call.metadata.name).slice(0, 24));
     }
+    if (incoming && call.metadata?.status) setPeerStatus(peerId, call.metadata.status);
     if (call.metadata?.sharing) setPeerSharing(peerId, true);
     const remoteName = state.members.get(peerId) || "Guest";
 
@@ -444,9 +512,19 @@
     }
   }
 
+  function sendStatusState() {
+    if (!state.peer?.id) return;
+    if (state.isHost) {
+      broadcast({ type: "status", id: state.peer.id, status: state.status });
+    } else if (state.hostConn?.open) {
+      state.hostConn.send({ type: "status", status: state.status });
+    }
+  }
+
   function dropMember(peerId, notifyHost = true) {
     if (!peerId || peerId === state.peer?.id) return;
     state.members.delete(peerId);
+    state.statuses.delete(peerId);
     state.sharingPeers.delete(peerId);
     const call = state.mediaCalls.get(peerId);
     if (call) {
@@ -492,7 +570,7 @@
       tile = document.createElement("article");
       tile.className = `tile${local ? " local" : ""}`;
       tile.id = `tile-${id}`;
-      tile.innerHTML = `<video autoplay playsinline></video><div class="tile-fallback" hidden>Camera off</div><div class="tile-name"></div>`;
+      tile.innerHTML = `<video autoplay playsinline></video><div class="tile-fallback" hidden>Camera off</div><div class="tile-meta"><div class="tile-name"></div><div class="tile-status" hidden></div></div>`;
       videoGrid.appendChild(tile);
     }
     const video = tile.querySelector("video");
@@ -500,8 +578,19 @@
     video.muted = local;
     video.play().catch(() => {});
     tile.querySelector(".tile-name").textContent = name;
+    updateTileStatus(local ? "local" : id);
     const sharing = local ? state.sharing : state.sharingPeers.has(id);
     tile.classList.toggle("sharing", sharing);
+  }
+
+  function updateTileStatus(tileId) {
+    const tile = document.getElementById(`tile-${tileId}`);
+    if (!tile) return;
+    const statusEl = tile.querySelector(".tile-status");
+    if (!statusEl) return;
+    const status = statusOf(tileId);
+    statusEl.hidden = !status;
+    statusEl.textContent = status;
   }
 
   function updateTileName(peerId, name) {
@@ -518,6 +607,16 @@
     tile.classList.toggle("sharing", sharing);
     const name = state.members.get(peerId) || "Guest";
     tile.querySelector(".tile-name").textContent = remoteTileName(peerId, name);
+    updateTileStatus(peerId);
+  }
+
+  function setPeerStatus(peerId, status) {
+    if (!peerId || peerId === state.peer?.id) return;
+    const clean = sanitizeStatus(status);
+    if (clean) state.statuses.set(peerId, clean);
+    else state.statuses.delete(peerId);
+    updateTileStatus(peerId);
+    refreshChatUi();
   }
 
   function removeTile(peerId) {
@@ -531,6 +630,7 @@
     fallback.hidden = state.sharing || !state.cameraOff;
     tile.classList.toggle("sharing", state.sharing);
     tile.querySelector(".tile-name").textContent = localTileName();
+    updateTileStatus("local");
   }
 
   function refreshStatus() {
@@ -711,6 +811,56 @@
     shareBtn.setAttribute("aria-pressed", String(state.sharing));
     shareBtn.textContent = state.sharing ? "Stop sharing" : "Share screen";
     chatBtn.setAttribute("aria-pressed", String(state.chatOpen));
+    statusBtn.setAttribute("aria-pressed", String(Boolean(state.status) || state.statusOpen));
+    statusBtn.setAttribute("aria-expanded", String(state.statusOpen));
+    statusBtn.textContent = state.status ? "Status set" : "Status";
+  }
+
+  function renderStatusPresets() {
+    statusPresets.innerHTML = "";
+    for (const preset of STATUS_PRESETS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "status-choice";
+      button.dataset.status = preset;
+      button.textContent = preset;
+      button.addEventListener("click", () => applyLocalStatus(preset));
+      statusPresets.appendChild(button);
+    }
+  }
+
+  function refreshStatusUi() {
+    statusCurrent.textContent = state.status ? `Showing: ${state.status}` : "No status set.";
+    statusInput.value = state.status;
+    for (const button of statusPresets.querySelectorAll(".status-choice")) {
+      button.setAttribute("aria-pressed", String(button.dataset.status === state.status));
+    }
+    updateControlButtons();
+    updateTileStatus("local");
+  }
+
+  function setStatusOpen(open) {
+    state.statusOpen = Boolean(open);
+    statusPanel.hidden = !state.statusOpen;
+    if (state.statusOpen) {
+      refreshStatusUi();
+      statusInput.focus();
+    }
+    updateControlButtons();
+  }
+
+  function toggleStatusPanel() {
+    setStatusOpen(!state.statusOpen);
+  }
+
+  function applyLocalStatus(value) {
+    state.status = sanitizeStatus(value);
+    if (state.status) localStorage.setItem("samecode-status", state.status);
+    else localStorage.removeItem("samecode-status");
+    refreshStatusUi();
+    refreshChatUi();
+    sendStatusState();
+    setStatusOpen(false);
   }
 
   function renderStickerPicker() {
@@ -838,6 +988,8 @@
     chatTabRoom.setAttribute("aria-selected", String(state.chatMode === "room"));
     chatTabPrivate.setAttribute("aria-selected", String(state.chatMode === "private"));
 
+    renderRoomPeople();
+
     if (state.chatMode === "private") {
       chatPeople.hidden = false;
       chatPeople.innerHTML = "";
@@ -852,13 +1004,23 @@
           button.type = "button";
           button.className = "chat-person";
           button.setAttribute("aria-pressed", String(state.privatePeerId === id));
-          button.textContent = name;
+          const nameEl = document.createElement("span");
+          nameEl.className = "chat-person-name";
+          nameEl.textContent = name;
+          button.appendChild(nameEl);
           const unread = state.unreadPrivate.get(id) || 0;
           if (unread) {
             const badge = document.createElement("span");
             badge.className = "person-unread";
             badge.textContent = unread > 9 ? "9+" : String(unread);
-            button.appendChild(badge);
+            nameEl.appendChild(badge);
+          }
+          const personStatus = statusOf(id);
+          if (personStatus) {
+            const statusEl = document.createElement("span");
+            statusEl.className = "chat-person-status";
+            statusEl.textContent = personStatus;
+            button.appendChild(statusEl);
           }
           button.addEventListener("click", () => selectPrivatePeer(id));
           chatPeople.appendChild(button);
@@ -888,6 +1050,41 @@
 
     renderChatLog();
     updateChatBadge();
+  }
+
+  function renderRoomPeople() {
+    roomPeople.hidden = state.chatMode !== "room";
+    roomPeople.innerHTML = "";
+    if (state.chatMode !== "room") return;
+
+    const people = [];
+    if (state.peer?.id) people.push([state.peer.id, `${state.name} (you)`]);
+    for (const [id, name] of otherMembers()) people.push([id, name]);
+
+    if (!people.length) {
+      const empty = document.createElement("p");
+      empty.className = "chat-empty";
+      empty.textContent = "People in this room will show up here.";
+      roomPeople.appendChild(empty);
+      return;
+    }
+
+    for (const [id, name] of people) {
+      const row = document.createElement("div");
+      row.className = "room-person";
+      const nameEl = document.createElement("div");
+      nameEl.className = "room-person-name";
+      nameEl.textContent = name;
+      row.appendChild(nameEl);
+      const personStatus = statusOf(id);
+      if (personStatus) {
+        const statusEl = document.createElement("div");
+        statusEl.className = "room-person-status";
+        statusEl.textContent = personStatus;
+        row.appendChild(statusEl);
+      }
+      roomPeople.appendChild(row);
+    }
   }
 
   function currentMessages() {
@@ -1096,6 +1293,7 @@
     state.dataConns.clear();
     state.mediaCalls.clear();
     state.members.clear();
+    state.statuses.clear();
     state.sharingPeers.clear();
     state.code = "";
     state.muted = false;
@@ -1104,6 +1302,7 @@
     showCallError("");
     resetChatState();
     setChatOpen(false);
+    setStatusOpen(false);
     updateControlButtons();
 
     if (showHome) {
