@@ -27,7 +27,7 @@
       <div class="hero">
         <p class="eyebrow">Private room calls</p>
         <h1>Make a room.<br />Share the code.<br />Get on the call.</h1>
-        <p class="lede">Anyone with the same code can join. Video, voice, chat, and screen share stay between the people in the room.</p>
+        <p class="lede">Anyone with the same code can join. Video, voice, chat, statuses, and screen share stay between the people in the room.</p>
       </div>
 
       <div class="actions">
@@ -51,7 +51,8 @@
               <button class="btn btn-secondary" type="submit">Join call</button>
             </form>
           </article>
-          </div>
+        </div>
+
         <p id="home-error" class="error" hidden></p>
       </div>
     </section>
@@ -79,6 +80,7 @@
             <button id="mute-btn" class="ctrl" type="button" aria-pressed="false">Mute</button>
             <button id="cam-btn" class="ctrl" type="button" aria-pressed="false">Camera off</button>
             <button id="share-btn" class="ctrl ctrl-share" type="button" aria-pressed="false">Share screen</button>
+            <button id="status-btn" class="ctrl ctrl-status" type="button" aria-pressed="false" aria-expanded="false" aria-controls="status-panel">Status</button>
             <button id="chat-btn" class="ctrl ctrl-chat" type="button" aria-pressed="false">
               Chat
               <span id="chat-badge" class="chat-badge" hidden>0</span>
@@ -101,6 +103,7 @@
             <button id="chat-tab-private" class="chat-tab" type="button" role="tab" aria-selected="false">Private</button>
           </div>
 
+          <div id="room-people" class="room-people"></div>
           <div id="chat-people" class="chat-people" hidden></div>
           <p id="chat-private-banner" class="chat-private-banner" hidden></p>
 
@@ -117,6 +120,28 @@
       </div>
     </section>
   </main>
+
+  <div id="status-panel" class="status-panel" hidden>
+    <div class="status-card" role="dialog" aria-modal="true" aria-labelledby="status-title">
+      <div class="status-head">
+        <div>
+          <p class="eyebrow">Your status</p>
+          <h2 id="status-title">What are you doing?</h2>
+        </div>
+        <button id="status-close-btn" class="btn btn-ghost" type="button">Close</button>
+      </div>
+      <p id="status-current" class="status-current">No status set.</p>
+      <div id="status-presets" class="status-presets"></div>
+      <form id="status-form" class="status-form">
+        <label class="field">
+          <span>Custom status</span>
+          <input id="status-input" type="text" maxlength="40" placeholder="I'm making dinner" autocomplete="off" />
+        </label>
+        <button class="btn btn-primary" type="submit">Set status</button>
+      </form>
+      <button id="status-clear-btn" class="btn btn-ghost status-clear" type="button">Clear status</button>
+    </div>
+  </div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="app.js"></script>
