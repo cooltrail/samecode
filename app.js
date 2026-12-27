@@ -2,6 +2,22 @@
   const PEER_PREFIX = "samecode-v1-";
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const MAX_PEOPLE = 6;
+  const MAX_CHAT_TEXT = 400;
+  const STICKERS = [
+    { id: "wave", emoji: "👋", label: "Wave" },
+    { id: "heart", emoji: "❤️", label: "Heart" },
+    { id: "laugh", emoji: "😂", label: "Laugh" },
+    { id: "fire", emoji: "🔥", label: "Fire" },
+    { id: "thumbs", emoji: "👍", label: "Nice" },
+    { id: "party", emoji: "🎉", label: "Party" },
+    { id: "cool", emoji: "😎", label: "Cool" },
+    { id: "sad", emoji: "😢", label: "Sad" },
+    { id: "coffee", emoji: "☕", label: "Coffee" },
+    { id: "sparkle", emoji: "✨", label: "Sparkle" },
+    { id: "rocket", emoji: "🚀", label: "Rocket" },
+    { id: "trophy", emoji: "🏆", label: "Win" },
+  ];
+  const STICKER_IDS = new Set(STICKERS.map((sticker) => sticker.id));
 
   const homeEl = document.getElementById("home");
   const callEl = document.getElementById("call");
@@ -18,8 +34,22 @@
   const muteBtn = document.getElementById("mute-btn");
   const camBtn = document.getElementById("cam-btn");
   const shareBtn = document.getElementById("share-btn");
+  const chatBtn = document.getElementById("chat-btn");
+  const chatBadge = document.getElementById("chat-badge");
   const leaveBtn = document.getElementById("leave-btn");
   const callError = document.getElementById("call-error");
+  const chatPanel = document.getElementById("chat-panel");
+  const chatTitle = document.getElementById("chat-title");
+  const chatCloseBtn = document.getElementById("chat-close-btn");
+  const chatTabRoom = document.getElementById("chat-tab-room");
+  const chatTabPrivate = document.getElementById("chat-tab-private");
+  const chatPeople = document.getElementById("chat-people");
+  const chatPrivateBanner = document.getElementById("chat-private-banner");
+  const chatLog = document.getElementById("chat-log");
+  const stickerPicker = document.getElementById("sticker-picker");
+  const stickerBtn = document.getElementById("sticker-btn");
+  const chatForm = document.getElementById("chat-form");
+  const chatInput = document.getElementById("chat-input");
 
   const state = {
     name: "",
@@ -38,6 +68,14 @@
     cameraOff: false,
     sharing: false,
     shareBusy: false,
+    chatOpen: false,
+    chatMode: "room",
+    privatePeerId: "",
+    roomMessages: [],
+    privateThreads: new Map(),
+    seenChatIds: new Set(),
+    unreadRoom: 0,
+    unreadPrivate: new Map(),
   };
 
   nameInput.value = localStorage.getItem("samecode-name") || "";
@@ -45,6 +83,8 @@
   const params = new URLSearchParams(location.search);
   const linkedRoom = (params.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (linkedRoom) codeInput.value = linkedRoom;
+
+  renderStickerPicker();
 
   createBtn.addEventListener("click", () => startRoom({ create: true }));
   joinForm.addEventListener("submit", (event) => {
@@ -60,8 +100,18 @@
   muteBtn.addEventListener("click", toggleMute);
   camBtn.addEventListener("click", toggleCamera);
   shareBtn.addEventListener("click", toggleScreenShare);
+  chatBtn.addEventListener("click", toggleChatPanel);
+  chatCloseBtn.addEventListener("click", () => setChatOpen(false));
+  chatTabRoom.addEventListener("click", () => setChatMode("room"));
+  chatTabPrivate.addEventListener("click", () => setChatMode("private"));
+  stickerBtn.addEventListener("click", toggleStickerPicker);
+  chatForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendCurrentChat({ text: chatInput.value });
+  });
   leaveBtn.addEventListener("click", () => leaveRoom(true));
   window.addEventListener("beforeunload", () => leaveRoom(false));
+  window.addEventListener("resize", syncChatLayout);
 
   function showError(message) {
     homeError.hidden = !message;
@@ -82,6 +132,11 @@
     return Array.from(bytes, (n) => CODE_CHARS[n % CODE_CHARS.length]).join("");
   }
 
+  function makeChatId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
   function cleanCode(value) {
     return String(value || "")
       .toUpperCase()
@@ -92,6 +147,10 @@
   function displayName() {
     const typed = nameInput.value.trim();
     return typed || "Guest";
+  }
+
+  function isPhoneLayout() {
+    return window.matchMedia("(max-width: 860px)").matches;
   }
 
   async function getMedia() {
@@ -164,6 +223,8 @@
       callEl.hidden = false;
       roomCodeEl.textContent = state.code;
       addLocalTile();
+      resetChatState();
+      setChatOpen(!isPhoneLayout());
       setStatus(create ? "Waiting for someone with this code…" : "Joining the room…");
       history.replaceState({}, "", `?room=${encodeURIComponent(state.code)}`);
     } catch (error) {
@@ -208,7 +269,7 @@
     state.hostConn = conn;
 
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("No room found with that code. Check the code and try again.")), 10000);
+      const timer = setTimeout(() => reject(new Error("No room found with that code. Check the code and try again.")), 20000);
       conn.on("open", () => {
         clearTimeout(timer);
         conn.send({ type: "hello", name: state.name, sharing: state.sharing });
@@ -280,10 +341,14 @@
       conn.send({ type: "welcome", peers: others, sharing: sharingList() });
       broadcast({ type: "peer-joined", id: conn.peer, name, sharing: Boolean(message.sharing) }, conn.peer);
       refreshStatus();
+      refreshChatUi();
     }
     if (message.type === "sharing") {
       setPeerSharing(conn.peer, Boolean(message.on));
       broadcast({ type: "sharing", id: conn.peer, on: Boolean(message.on) }, conn.peer);
+    }
+    if (message.type === "chat") {
+      routeChat(message, conn.peer);
     }
   }
 
@@ -302,11 +367,13 @@
       }
       for (const id of message.sharing || []) setPeerSharing(id, true);
       refreshStatus();
+      refreshChatUi();
     }
     if (message.type === "peer-joined") {
       state.members.set(message.id, message.name || "Guest");
       setPeerSharing(message.id, Boolean(message.sharing));
       refreshStatus();
+      refreshChatUi();
     }
     if (message.type === "peer-left") {
       dropMember(message.id, false);
@@ -314,9 +381,13 @@
     if (message.type === "rename") {
       state.members.set(message.id, message.name || "Guest");
       updateTileName(message.id, message.name || "Guest");
+      refreshChatUi();
     }
     if (message.type === "sharing") {
       setPeerSharing(message.id, Boolean(message.on));
+    }
+    if (message.type === "chat") {
+      receiveChat(sanitizeChat(message, message.from));
     }
   }
 
@@ -341,6 +412,7 @@
     call.on("stream", (stream) => {
       upsertRemoteTile(peerId, stream, state.members.get(peerId) || remoteName);
       refreshStatus();
+      refreshChatUi();
     });
     call.on("close", () => {
       if (state.mediaCalls.get(peerId) === call) dropMember(peerId, false);
@@ -387,8 +459,12 @@
       state.dataConns.delete(peerId);
     }
     removeTile(peerId);
+    if (state.privatePeerId === peerId) {
+      state.privatePeerId = "";
+    }
     if (state.isHost && notifyHost) broadcast({ type: "peer-left", id: peerId });
     refreshStatus();
+    refreshChatUi();
   }
 
   function addLocalTile() {
@@ -634,6 +710,355 @@
     camBtn.textContent = state.cameraOff ? "Camera on" : "Camera off";
     shareBtn.setAttribute("aria-pressed", String(state.sharing));
     shareBtn.textContent = state.sharing ? "Stop sharing" : "Share screen";
+    chatBtn.setAttribute("aria-pressed", String(state.chatOpen));
+  }
+
+  function renderStickerPicker() {
+    stickerPicker.innerHTML = "";
+    for (const sticker of STICKERS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sticker-choice";
+      button.dataset.sticker = sticker.id;
+      button.title = sticker.label;
+      button.setAttribute("aria-label", `Send ${sticker.label} sticker`);
+      button.textContent = sticker.emoji;
+      button.addEventListener("click", () => {
+        sendCurrentChat({ sticker: sticker.id });
+        setStickerPicker(false);
+      });
+      stickerPicker.appendChild(button);
+    }
+  }
+
+  function stickerById(id) {
+    return STICKERS.find((sticker) => sticker.id === id) || null;
+  }
+
+  function resetChatState() {
+    state.chatMode = "room";
+    state.privatePeerId = "";
+    state.roomMessages = [];
+    state.privateThreads = new Map();
+    state.seenChatIds = new Set();
+    state.unreadRoom = 0;
+    state.unreadPrivate = new Map();
+    chatInput.value = "";
+    setStickerPicker(false);
+    refreshChatUi();
+  }
+
+  function otherMembers() {
+    return [...state.members.entries()].filter(([id]) => id !== state.peer?.id);
+  }
+
+  function threadKey(peerId) {
+    return peerId || "";
+  }
+
+  function getPrivateThread(peerId) {
+    const key = threadKey(peerId);
+    if (!state.privateThreads.has(key)) state.privateThreads.set(key, []);
+    return state.privateThreads.get(key);
+  }
+
+  function unreadTotal() {
+    let total = state.unreadRoom;
+    for (const count of state.unreadPrivate.values()) total += count;
+    return total;
+  }
+
+  function setChatOpen(open) {
+    state.chatOpen = Boolean(open);
+    chatPanel.hidden = !state.chatOpen;
+    callEl.classList.toggle("chat-closed", !state.chatOpen);
+    if (state.chatOpen) {
+      markVisibleChatRead();
+    }
+    updateControlButtons();
+    updateChatBadge();
+    refreshChatUi();
+  }
+
+  function toggleChatPanel() {
+    setChatOpen(!state.chatOpen);
+  }
+
+  function syncChatLayout() {
+    if (callEl.hidden) return;
+    if (!isPhoneLayout() && !state.chatOpen) setChatOpen(true);
+  }
+
+  function setChatMode(mode) {
+    state.chatMode = mode === "private" ? "private" : "room";
+    if (state.chatMode === "private" && !state.privatePeerId) {
+      const first = otherMembers()[0];
+      if (first) state.privatePeerId = first[0];
+    }
+    markVisibleChatRead();
+    refreshChatUi();
+    chatInput.focus();
+  }
+
+  function selectPrivatePeer(peerId) {
+    state.chatMode = "private";
+    state.privatePeerId = peerId;
+    markVisibleChatRead();
+    refreshChatUi();
+    chatInput.focus();
+  }
+
+  function toggleStickerPicker() {
+    setStickerPicker(stickerPicker.hidden);
+  }
+
+  function setStickerPicker(open) {
+    stickerPicker.hidden = !open;
+    stickerBtn.setAttribute("aria-expanded", String(open));
+  }
+
+  function markVisibleChatRead() {
+    if (!state.chatOpen) return;
+    if (state.chatMode === "room") {
+      state.unreadRoom = 0;
+    } else if (state.privatePeerId) {
+      state.unreadPrivate.set(state.privatePeerId, 0);
+    }
+    updateChatBadge();
+  }
+
+  function updateChatBadge() {
+    const total = unreadTotal();
+    chatBadge.hidden = total <= 0;
+    chatBadge.textContent = total > 9 ? "9+" : String(total);
+  }
+
+  function refreshChatUi() {
+    const others = otherMembers();
+    chatTabRoom.setAttribute("aria-selected", String(state.chatMode === "room"));
+    chatTabPrivate.setAttribute("aria-selected", String(state.chatMode === "private"));
+
+    if (state.chatMode === "private") {
+      chatPeople.hidden = false;
+      chatPeople.innerHTML = "";
+      if (!others.length) {
+        const empty = document.createElement("p");
+        empty.className = "chat-empty";
+        empty.textContent = "Wait for someone to join, then pick them for a private chat.";
+        chatPeople.appendChild(empty);
+      } else {
+        for (const [id, name] of others) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "chat-person";
+          button.setAttribute("aria-pressed", String(state.privatePeerId === id));
+          button.textContent = name;
+          const unread = state.unreadPrivate.get(id) || 0;
+          if (unread) {
+            const badge = document.createElement("span");
+            badge.className = "person-unread";
+            badge.textContent = unread > 9 ? "9+" : String(unread);
+            button.appendChild(badge);
+          }
+          button.addEventListener("click", () => selectPrivatePeer(id));
+          chatPeople.appendChild(button);
+        }
+      }
+      const peerName = state.members.get(state.privatePeerId);
+      if (state.privatePeerId && peerName) {
+        chatTitle.textContent = `Private with ${peerName}`;
+        chatPrivateBanner.hidden = false;
+        chatPrivateBanner.textContent = `Only you and ${peerName} can see this chat.`;
+        chatInput.placeholder = `Private message to ${peerName}`;
+        chatInput.disabled = false;
+      } else {
+        chatTitle.textContent = "Private chat";
+        chatPrivateBanner.hidden = false;
+        chatPrivateBanner.textContent = "Pick one person. The rest of the room will not see these messages.";
+        chatInput.placeholder = "Pick a person first";
+        chatInput.disabled = true;
+      }
+    } else {
+      chatPeople.hidden = true;
+      chatPrivateBanner.hidden = true;
+      chatTitle.textContent = "Room chat";
+      chatInput.placeholder = "Message everyone";
+      chatInput.disabled = false;
+    }
+
+    renderChatLog();
+    updateChatBadge();
+  }
+
+  function currentMessages() {
+    if (state.chatMode === "private") {
+      return state.privatePeerId ? getPrivateThread(state.privatePeerId) : [];
+    }
+    return state.roomMessages;
+  }
+
+  function renderChatLog() {
+    const messages = currentMessages();
+    chatLog.innerHTML = "";
+    if (!messages.length) {
+      const empty = document.createElement("p");
+      empty.className = "chat-empty";
+      empty.textContent = state.chatMode === "private"
+        ? (state.privatePeerId ? "No private messages yet. Say hello or send a sticker." : "Choose someone in the room for a private chat.")
+        : "No room messages yet. Everyone here can see this chat.";
+      chatLog.appendChild(empty);
+      return;
+    }
+
+    for (const message of messages) {
+      chatLog.appendChild(renderChatMessage(message));
+    }
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  function renderChatMessage(message) {
+    const mine = message.from === state.peer?.id;
+    const item = document.createElement("article");
+    item.className = `chat-msg${mine ? " mine" : ""}${message.scope === "private" ? " private" : ""}`;
+
+    const meta = document.createElement("div");
+    meta.className = "chat-meta";
+    const who = document.createElement("span");
+    if (message.scope === "private") {
+      const otherName = mine
+        ? (state.members.get(message.to) || "them")
+        : (message.name || "Guest");
+      who.textContent = mine ? `Private to ${otherName}` : `Private from ${otherName}`;
+    } else {
+      who.textContent = mine ? "You" : (message.name || "Guest");
+    }
+    const time = document.createElement("span");
+    time.textContent = formatChatTime(message.ts);
+    meta.append(who, time);
+    item.appendChild(meta);
+
+    const sticker = stickerById(message.sticker);
+    if (sticker) {
+      const stickerEl = document.createElement("div");
+      stickerEl.className = "chat-sticker";
+      stickerEl.title = sticker.label;
+      stickerEl.textContent = sticker.emoji;
+      item.appendChild(stickerEl);
+    }
+    if (message.text) {
+      const text = document.createElement("p");
+      text.className = "chat-text";
+      text.textContent = message.text;
+      item.appendChild(text);
+    }
+    return item;
+  }
+
+  function formatChatTime(ts) {
+    const date = new Date(Number(ts) || Date.now());
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  function sanitizeChat(message, fromId) {
+    const from = String(fromId || message.from || "");
+    const scope = message.scope === "private" ? "private" : "room";
+    const sticker = STICKER_IDS.has(message.sticker) ? message.sticker : "";
+    const text = String(message.text || "").trim().slice(0, MAX_CHAT_TEXT);
+    return {
+      type: "chat",
+      id: String(message.id || makeChatId()).slice(0, 80),
+      scope,
+      from,
+      to: scope === "private" ? String(message.to || "") : "",
+      name: String(state.members.get(from) || message.name || "Guest").slice(0, 24),
+      text,
+      sticker,
+      ts: Number(message.ts) || Date.now(),
+    };
+  }
+
+  function sendCurrentChat({ text = "", sticker = "" }) {
+    const cleanText = String(text || "").trim().slice(0, MAX_CHAT_TEXT);
+    const cleanSticker = STICKER_IDS.has(sticker) ? sticker : "";
+    if (!cleanText && !cleanSticker) return;
+    if (!state.peer?.id) return;
+    if (state.chatMode === "private" && !state.privatePeerId) {
+      showCallError("Pick a person for private chat first.");
+      return;
+    }
+
+    const payload = {
+      type: "chat",
+      id: makeChatId(),
+      scope: state.chatMode === "private" ? "private" : "room",
+      from: state.peer.id,
+      to: state.chatMode === "private" ? state.privatePeerId : "",
+      name: state.name,
+      text: cleanText,
+      sticker: cleanSticker,
+      ts: Date.now(),
+    };
+
+    receiveChat(payload, true);
+    transmitChat(payload);
+    chatInput.value = "";
+    showCallError("");
+  }
+
+  function transmitChat(payload) {
+    if (state.isHost) {
+      routeChat(payload, state.peer.id);
+      return;
+    }
+    if (state.hostConn?.open) {
+      state.hostConn.send(payload);
+      return;
+    }
+    showCallError("Chat needs the room host to stay connected.");
+  }
+
+  function routeChat(message, fromId) {
+    if (!state.isHost) return;
+    const chat = sanitizeChat(message, fromId);
+    if (!chat.text && !chat.sticker) return;
+    if (chat.scope === "room") {
+      if (fromId !== state.peer.id) receiveChat(chat);
+      broadcast(chat, fromId);
+      return;
+    }
+    if (!chat.to || chat.to === fromId) return;
+    if (chat.to === state.peer.id) {
+      receiveChat(chat);
+      return;
+    }
+    const conn = state.dataConns.get(chat.to);
+    if (conn?.open) conn.send(chat);
+  }
+
+  function receiveChat(message, local = false) {
+    const chat = local ? message : sanitizeChat(message, message.from);
+    if (!chat?.id || state.seenChatIds.has(chat.id)) return;
+    if (!chat.text && !chat.sticker) return;
+    if (chat.scope === "private") {
+      const mine = chat.from === state.peer?.id;
+      const forMe = chat.to === state.peer?.id;
+      if (!mine && !forMe) return;
+    }
+
+    state.seenChatIds.add(chat.id);
+    if (chat.scope === "private") {
+      const otherId = chat.from === state.peer?.id ? chat.to : chat.from;
+      getPrivateThread(otherId).push(chat);
+      const viewing = state.chatOpen && state.chatMode === "private" && state.privatePeerId === otherId;
+      if (!local && !viewing) {
+        state.unreadPrivate.set(otherId, (state.unreadPrivate.get(otherId) || 0) + 1);
+      }
+    } else {
+      state.roomMessages.push(chat);
+      const viewing = state.chatOpen && state.chatMode === "room";
+      if (!local && !viewing) state.unreadRoom += 1;
+    }
+    refreshChatUi();
   }
 
   async function copyText(text, button, resetLabel) {
@@ -677,6 +1102,8 @@
     state.cameraOff = false;
     videoGrid.innerHTML = "";
     showCallError("");
+    resetChatState();
+    setChatOpen(false);
     updateControlButtons();
 
     if (showHome) {
