@@ -42,10 +42,16 @@
   const callEl = document.getElementById("call");
   const nameInput = document.getElementById("name-input");
   const codeInput = document.getElementById("code-input");
+  const createPassInput = document.getElementById("create-pass-input");
+  const joinPassInput = document.getElementById("join-pass-input");
+  const createPresetList = document.getElementById("create-preset-list");
   const createBtn = document.getElementById("create-btn");
   const joinForm = document.getElementById("join-form");
   const homeError = document.getElementById("home-error");
   const roomCodeEl = document.getElementById("room-code");
+  const roomPassLine = document.getElementById("room-pass-line");
+  const roomPassValue = document.getElementById("room-pass-value");
+  const copyPassBtn = document.getElementById("copy-pass-btn");
   const statusLine = document.getElementById("status-line");
   const videoGrid = document.getElementById("video-grid");
   const copyBtn = document.getElementById("copy-btn");
@@ -123,6 +129,10 @@
     hostPeerId: "",
     roomPerms: defaultPerms(),
     personPerms: new Map(),
+    createPerms: defaultPerms(),
+    meetingPass: "",
+    joinPass: "",
+    authedPeers: new Set(),
   };
 
   nameInput.value = localStorage.getItem("samecode-name") || "";
@@ -131,9 +141,11 @@
   const params = new URLSearchParams(location.search);
   const linkedRoom = (params.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (linkedRoom) codeInput.value = linkedRoom;
+  stripSecretParams();
 
   renderStickerPicker();
   renderStatusPresets();
+  renderCreatePresets();
   refreshStatusUi();
 
   createBtn.addEventListener("click", () => startRoom({ create: true }));
@@ -143,10 +155,9 @@
   });
   copyBtn.addEventListener("click", () => copyText(state.code, copyBtn, "Copy code"));
   copyLinkBtn.addEventListener("click", () => {
-    const url = new URL(location.href);
-    url.searchParams.set("room", state.code);
-    copyText(url.toString(), copyLinkBtn, "Copy link");
+    copyText(shareUrl(), copyLinkBtn, "Copy link");
   });
+  copyPassBtn.addEventListener("click", () => copyText(state.meetingPass, copyPassBtn, "Copy pass"));
   muteBtn.addEventListener("click", toggleMute);
   camBtn.addEventListener("click", toggleCamera);
   shareBtn.addEventListener("click", toggleScreenShare);
@@ -219,6 +230,63 @@
   function displayName() {
     const typed = nameInput.value.trim();
     return typed || "Guest";
+  }
+
+  function sanitizePass(value) {
+    return String(value || "").trim().slice(0, 32);
+  }
+
+  function stripSecretParams() {
+    const url = new URL(location.href);
+    let changed = false;
+    for (const key of ["pass", "password", "pwd", "meetingPass"]) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  function shareUrl() {
+    const url = new URL(location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("room", state.code);
+    return url.toString();
+  }
+
+  function renderCreatePresets() {
+    createPresetList.innerHTML = "";
+    for (const feature of FEATURES) {
+      const row = document.createElement("div");
+      row.className = "create-preset";
+      const name = document.createElement("div");
+      name.className = "create-preset-name";
+      name.textContent = feature.label;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "create-preset-toggle";
+      toggle.dataset.feature = feature.id;
+      const sync = () => {
+        const allowed = Boolean(state.createPerms[feature.id]);
+        toggle.setAttribute("aria-pressed", String(allowed));
+        toggle.textContent = allowed ? "On" : "Off";
+      };
+      toggle.addEventListener("click", () => {
+        state.createPerms[feature.id] = !state.createPerms[feature.id];
+        sync();
+      });
+      sync();
+      row.append(name, toggle);
+      createPresetList.appendChild(row);
+    }
+  }
+
+  function refreshRoomPassUi() {
+    const show = Boolean(state.isHost && state.meetingPass);
+    roomPassLine.hidden = !show;
+    roomPassValue.textContent = show ? state.meetingPass : "";
   }
 
   function sanitizeStatus(value) {
@@ -433,10 +501,13 @@
       state.muted = false;
       state.sharing = false;
       state.cameraOff = !state.cameraStream.getVideoTracks().length;
-      state.roomPerms = defaultPerms();
+      state.roomPerms = create ? sanitizePerms(state.createPerms) : defaultPerms();
       state.personPerms = new Map();
       state.hostMode = "room";
       state.hostPeerId = "";
+      state.meetingPass = create ? sanitizePass(createPassInput.value) : "";
+      state.joinPass = create ? "" : sanitizePass(joinPassInput.value);
+      state.authedPeers = new Set();
       updateControlButtons();
       refreshPermissionUi();
 
@@ -449,6 +520,7 @@
       homeEl.hidden = true;
       callEl.hidden = false;
       roomCodeEl.textContent = state.code;
+      refreshRoomPassUi();
       addLocalTile();
       resetChatState();
       setChatOpen(!isPhoneLayout());
@@ -481,6 +553,7 @@
     }
 
     state.members.set(peer.id, state.name);
+    state.authedPeers.add(peer.id);
     wirePeer(peer);
     setStatus("Waiting for someone with this code…");
   }
@@ -498,7 +571,6 @@
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const conn = peer.connect(hostId, { reliable: true });
       state.hostConn = conn;
-      conn.on("data", (message) => onHostMessage(message));
       conn.on("close", () => {
         if (!callEl.hidden) setStatus("The host left. You can keep talking, but new people cannot join this code.");
       });
@@ -510,10 +582,33 @@
             reject(error instanceof Error ? error : new Error("No room found with that code. Check the code and try again."));
           };
           const succeed = () => {
-            clearTimeout(timer);
-            conn.send({ type: "hello", name: state.name, sharing: state.sharing, status: state.status });
-            resolve();
+            conn.send({
+              type: "hello",
+              name: state.name,
+              sharing: state.sharing,
+              status: state.status,
+              pass: state.joinPass,
+            });
           };
+          const onData = (message) => {
+            if (!message || typeof message !== "object") return;
+            if (message.type === "welcome") {
+              clearTimeout(timer);
+              conn.off?.("data", onData);
+              conn.on("data", (next) => onHostMessage(next));
+              onHostMessage(message);
+              resolve();
+            } else if (message.type === "auth-failed") {
+              clearTimeout(timer);
+              reject(new Error(message.needed
+                ? "This room needs the meeting pass."
+                : "That meeting pass is wrong."));
+            } else if (message.type === "full") {
+              clearTimeout(timer);
+              reject(new Error("That room is full."));
+            }
+          };
+          conn.on("data", onData);
           if (conn.open) succeed();
           else conn.on("open", succeed);
           conn.on("error", () => fail());
@@ -530,6 +625,8 @@
         } catch {
           /* already closed */
         }
+        const message = error?.message || "";
+        if (message.includes("meeting pass") || message.includes("room is full")) throw error;
         if (attempt < 2) await wait(700);
       }
     }
@@ -543,6 +640,14 @@
 
   function wirePeer(peer) {
     peer.on("call", (call) => {
+      if (state.isHost && call.peer !== state.peer?.id && !state.authedPeers.has(call.peer)) {
+        try {
+          call.close();
+        } catch {
+          /* already closed */
+        }
+        return;
+      }
       call.answer(state.localStream);
       attachMediaCall(call, true);
     });
@@ -555,7 +660,6 @@
           conn.close();
           return;
         }
-        state.dataConns.set(conn.peer, conn);
       };
       if (conn.open) onOpen();
       else conn.on("open", onOpen);
@@ -581,9 +685,23 @@
 
   function onGuestMessage(conn, message) {
     if (!message || typeof message !== "object") return;
+    if (message.type !== "hello" && !state.authedPeers.has(conn.peer)) return;
     if (message.type === "hello") {
+      if (state.members.size >= MAX_PEOPLE && !state.members.has(conn.peer)) {
+        conn.send({ type: "full" });
+        conn.close();
+        return;
+      }
+      const offered = sanitizePass(message.pass);
+      if (state.meetingPass && offered !== state.meetingPass) {
+        conn.send({ type: "auth-failed", needed: !offered });
+        conn.close();
+        return;
+      }
       const name = String(message.name || "Guest").slice(0, 24);
       const status = sanitizeStatus(message.status);
+      state.authedPeers.add(conn.peer);
+      state.dataConns.set(conn.peer, conn);
       state.members.set(conn.peer, name);
       setPeerStatus(conn.peer, status);
       setPeerSharing(conn.peer, Boolean(message.sharing));
@@ -635,6 +753,11 @@
     if (message.type === "full") {
       leaveRoom(true);
       showError("That room is full.");
+      return;
+    }
+    if (message.type === "auth-failed") {
+      leaveRoom(true);
+      showError(message.needed ? "This room needs the meeting pass." : "That meeting pass is wrong.");
       return;
     }
     if (message.type === "welcome") {
@@ -760,7 +883,8 @@
     if (state.privatePeerId === peerId) {
       state.privatePeerId = "";
     }
-    if (state.personPerms.has(peerId)) state.personPerms.delete(peerId);
+    if (state.personPerms.has(peerId))     state.personPerms.delete(peerId);
+    state.authedPeers.delete(peerId);
     if (state.hostPeerId === peerId) state.hostPeerId = "";
     if (state.isHost && notifyHost) {
       broadcast({ type: "peer-left", id: peerId });
@@ -1781,6 +1905,10 @@
     state.code = "";
     state.muted = false;
     state.cameraOff = false;
+    state.meetingPass = "";
+    state.joinPass = "";
+    state.authedPeers.clear();
+    refreshRoomPassUi();
     videoGrid.innerHTML = "";
     showCallError("");
     resetChatState();
