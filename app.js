@@ -27,6 +27,16 @@
     { id: "trophy", emoji: "🏆", label: "Win" },
   ];
   const STICKER_IDS = new Set(STICKERS.map((sticker) => sticker.id));
+  const FEATURES = [
+    { id: "chat", label: "Chat" },
+    { id: "privateChat", label: "Private chat" },
+    { id: "stickers", label: "Stickers" },
+    { id: "screenShare", label: "Screen share" },
+    { id: "statuses", label: "Statuses" },
+    { id: "camera", label: "Camera" },
+    { id: "microphone", label: "Microphone" },
+  ];
+  const FEATURE_IDS = FEATURES.map((feature) => feature.id);
 
   const homeEl = document.getElementById("home");
   const callEl = document.getElementById("call");
@@ -46,7 +56,9 @@
   const statusBtn = document.getElementById("status-btn");
   const chatBtn = document.getElementById("chat-btn");
   const chatBadge = document.getElementById("chat-badge");
+  const hostBtn = document.getElementById("host-btn");
   const leaveBtn = document.getElementById("leave-btn");
+  const permBanner = document.getElementById("perm-banner");
   const callError = document.getElementById("call-error");
   const chatPanel = document.getElementById("chat-panel");
   const chatTitle = document.getElementById("chat-title");
@@ -61,6 +73,15 @@
   const stickerBtn = document.getElementById("sticker-btn");
   const chatForm = document.getElementById("chat-form");
   const chatInput = document.getElementById("chat-input");
+  const chatSendBtn = document.getElementById("chat-send-btn");
+  const chatLock = document.getElementById("chat-lock");
+  const hostPanel = document.getElementById("host-panel");
+  const hostCloseBtn = document.getElementById("host-close-btn");
+  const hostTabRoom = document.getElementById("host-tab-room");
+  const hostTabPerson = document.getElementById("host-tab-person");
+  const hostPeople = document.getElementById("host-people");
+  const hostPerms = document.getElementById("host-perms");
+  const hostNote = document.getElementById("host-note");
   const statusPanel = document.getElementById("status-panel");
   const statusCloseBtn = document.getElementById("status-close-btn");
   const statusCurrent = document.getElementById("status-current");
@@ -97,6 +118,11 @@
     unreadRoom: 0,
     unreadPrivate: new Map(),
     statusOpen: false,
+    hostOpen: false,
+    hostMode: "room",
+    hostPeerId: "",
+    roomPerms: defaultPerms(),
+    personPerms: new Map(),
   };
 
   nameInput.value = localStorage.getItem("samecode-name") || "";
@@ -135,6 +161,13 @@
   });
   statusClearBtn.addEventListener("click", () => applyLocalStatus(""));
   chatBtn.addEventListener("click", toggleChatPanel);
+  hostBtn.addEventListener("click", toggleHostPanel);
+  hostCloseBtn.addEventListener("click", () => setHostOpen(false));
+  hostPanel.addEventListener("click", (event) => {
+    if (event.target === hostPanel) setHostOpen(false);
+  });
+  hostTabRoom.addEventListener("click", () => setHostMode("room"));
+  hostTabPerson.addEventListener("click", () => setHostMode("person"));
   chatCloseBtn.addEventListener("click", () => setChatOpen(false));
   chatTabRoom.addEventListener("click", () => setChatMode("room"));
   chatTabPrivate.addEventListener("click", () => setChatMode("private"));
@@ -147,7 +180,9 @@
   window.addEventListener("beforeunload", () => leaveRoom(false));
   window.addEventListener("resize", syncChatLayout);
   window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.statusOpen) setStatusOpen(false);
+    if (event.key !== "Escape") return;
+    if (state.hostOpen) setHostOpen(false);
+    else if (state.statusOpen) setStatusOpen(false);
   });
 
   function showError(message) {
@@ -201,6 +236,143 @@
 
   function isPhoneLayout() {
     return window.matchMedia("(max-width: 860px)").matches;
+  }
+
+  function defaultPerms() {
+    return {
+      chat: true,
+      privateChat: true,
+      stickers: true,
+      screenShare: true,
+      statuses: true,
+      camera: true,
+      microphone: true,
+    };
+  }
+
+  function sanitizePerms(value) {
+    const next = defaultPerms();
+    if (!value || typeof value !== "object") return next;
+    for (const id of FEATURE_IDS) {
+      if (typeof value[id] === "boolean") next[id] = value[id];
+    }
+    return next;
+  }
+
+  function sanitizePersonPerms(value) {
+    const next = {};
+    if (!value || typeof value !== "object") return next;
+    for (const id of FEATURE_IDS) {
+      if (typeof value[id] === "boolean") next[id] = value[id];
+    }
+    return next;
+  }
+
+  function snapshotPerms() {
+    const people = {};
+    for (const [id, perms] of state.personPerms) {
+      const clean = sanitizePersonPerms(perms);
+      if (Object.keys(clean).length) people[id] = clean;
+    }
+    return {
+      type: "perms",
+      room: sanitizePerms(state.roomPerms),
+      people,
+    };
+  }
+
+  function applyPermSnapshot(snapshot) {
+    state.roomPerms = sanitizePerms(snapshot?.room);
+    state.personPerms = new Map();
+    const people = snapshot?.people && typeof snapshot.people === "object" ? snapshot.people : {};
+    for (const [id, perms] of Object.entries(people)) {
+      const clean = sanitizePersonPerms(perms);
+      if (Object.keys(clean).length) state.personPerms.set(id, clean);
+    }
+    enforceLocalPermissions();
+    refreshPermissionUi();
+  }
+
+  function hostPeerId() {
+    if (state.isHost) return state.peer?.id || "";
+    return state.code ? PEER_PREFIX + state.code : "";
+  }
+
+  function canUse(feature, peerId = state.peer?.id) {
+    if (!FEATURE_IDS.includes(feature)) return true;
+    if (!peerId) return Boolean(state.roomPerms[feature]);
+    if (peerId === hostPeerId()) return true;
+    const override = state.personPerms.get(peerId);
+    if (override && typeof override[feature] === "boolean") return override[feature];
+    return Boolean(state.roomPerms[feature]);
+  }
+
+  function blockedFeatureLabels(peerId = state.peer?.id) {
+    return FEATURES.filter((feature) => !canUse(feature.id, peerId)).map((feature) => feature.label);
+  }
+
+  function sendPerms() {
+    if (!state.isHost) return;
+    broadcast(snapshotPerms());
+  }
+
+  function enforceLocalPermissions() {
+    if (!state.peer?.id || state.isHost) {
+      refreshPermissionUi();
+      return;
+    }
+
+    if (!canUse("microphone") && !state.muted) {
+      state.muted = true;
+      state.cameraStream?.getAudioTracks().forEach((track) => {
+        track.enabled = false;
+      });
+    }
+
+    if (!canUse("camera") && !state.cameraOff) {
+      state.cameraOff = true;
+      state.cameraStream?.getVideoTracks().forEach((track) => {
+        track.enabled = false;
+      });
+      updateLocalFallback();
+    }
+
+    if (!canUse("screenShare") && state.sharing) {
+      stopScreenShare();
+    }
+
+    if (!canUse("statuses")) {
+      if (state.status) {
+        state.status = "";
+        sendStatusState();
+      }
+      if (state.statusOpen) setStatusOpen(false);
+    }
+
+    if (!canUse("stickers") && !stickerPicker.hidden) setStickerPicker(false);
+    if (state.chatMode === "private" && !canUse("privateChat") && canUse("chat")) {
+      state.chatMode = "room";
+    }
+
+    refreshStatusUi();
+    refreshChatUi();
+    updateControlButtons();
+  }
+
+  function refreshPermissionUi() {
+    const labels = blockedFeatureLabels();
+    if (!state.isHost && labels.length) {
+      permBanner.hidden = false;
+      permBanner.textContent = `The host blocked: ${labels.join(", ")}.`;
+    } else {
+      permBanner.hidden = true;
+      permBanner.textContent = "";
+    }
+    hostBtn.hidden = !state.isHost;
+    if (!state.isHost && state.hostOpen) setHostOpen(false);
+    if (state.hostOpen) renderHostPanel();
+    updateControlButtons();
+    refreshChatUi();
   }
 
   async function getMedia() {
@@ -261,7 +433,12 @@
       state.muted = false;
       state.sharing = false;
       state.cameraOff = !state.cameraStream.getVideoTracks().length;
+      state.roomPerms = defaultPerms();
+      state.personPerms = new Map();
+      state.hostMode = "room";
+      state.hostPeerId = "";
       updateControlButtons();
+      refreshPermissionUi();
 
       if (create) {
         await openHostPeer(code);
@@ -275,6 +452,7 @@
       addLocalTile();
       resetChatState();
       setChatOpen(!isPhoneLayout());
+      refreshPermissionUi();
       setStatus(create ? "Waiting for someone with this code…" : "Joining the room…");
       history.replaceState({}, "", `?room=${encodeURIComponent(state.code)}`);
     } catch (error) {
@@ -315,32 +493,52 @@
     wirePeer(peer);
 
     const hostId = PEER_PREFIX + code;
-    const conn = peer.connect(hostId, { reliable: true });
-    state.hostConn = conn;
+    let lastError = new Error("No room found with that code. Check the code and try again.");
 
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("No room found with that code. Check the code and try again.")), 20000);
-      conn.on("open", () => {
-        clearTimeout(timer);
-        conn.send({ type: "hello", name: state.name, sharing: state.sharing, status: state.status });
-        resolve();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const conn = peer.connect(hostId, { reliable: true });
+      state.hostConn = conn;
+      conn.on("data", (message) => onHostMessage(message));
+      conn.on("close", () => {
+        if (!callEl.hidden) setStatus("The host left. You can keep talking, but new people cannot join this code.");
       });
-      conn.on("error", () => {
-        clearTimeout(timer);
-        reject(new Error("No room found with that code. Check the code and try again."));
-      });
-      peer.on("error", (error) => {
-        if (error?.type === "peer-unavailable") {
-          clearTimeout(timer);
-          reject(new Error("No room found with that code. Check the code and try again."));
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("No room found with that code. Check the code and try again.")), 12000);
+          const fail = (error) => {
+            clearTimeout(timer);
+            reject(error instanceof Error ? error : new Error("No room found with that code. Check the code and try again."));
+          };
+          const succeed = () => {
+            clearTimeout(timer);
+            conn.send({ type: "hello", name: state.name, sharing: state.sharing, status: state.status });
+            resolve();
+          };
+          if (conn.open) succeed();
+          else conn.on("open", succeed);
+          conn.on("error", () => fail());
+          const onPeerError = (error) => {
+            if (error?.type === "peer-unavailable") fail();
+          };
+          peer.on("error", onPeerError);
+        });
+        return;
+      } catch (error) {
+        lastError = error;
+        try {
+          conn.close();
+        } catch {
+          /* already closed */
         }
-      });
-    });
+        if (attempt < 2) await wait(700);
+      }
+    }
 
-    conn.on("data", (message) => onHostMessage(message));
-    conn.on("close", () => {
-      if (!callEl.hidden) setStatus("The host left. You can keep talking, but new people cannot join this code.");
-    });
+    throw lastError;
+  }
+
+  function wait(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   function wirePeer(peer) {
@@ -351,14 +549,16 @@
 
     peer.on("connection", (conn) => {
       if (!state.isHost) return;
-      conn.on("open", () => {
+      const onOpen = () => {
         if (state.members.size >= MAX_PEOPLE) {
           conn.send({ type: "full" });
           conn.close();
           return;
         }
         state.dataConns.set(conn.peer, conn);
-      });
+      };
+      if (conn.open) onOpen();
+      else conn.on("open", onOpen);
       conn.on("data", (message) => onGuestMessage(conn, message));
       conn.on("close", () => dropMember(conn.peer));
     });
@@ -395,16 +595,32 @@
           sharing: state.sharingPeers.has(id) || (id === state.peer?.id && state.sharing),
           status: statusOf(id),
         }));
-      conn.send({ type: "welcome", peers: others, sharing: sharingList() });
+      conn.send({
+        type: "welcome",
+        peers: others,
+        sharing: sharingList(),
+        perms: snapshotPerms(),
+      });
       broadcast({ type: "peer-joined", id: conn.peer, name, sharing: Boolean(message.sharing), status }, conn.peer);
       refreshStatus();
       refreshChatUi();
+      if (state.hostOpen) renderHostPanel();
     }
     if (message.type === "sharing") {
+      if (message.on && !canUse("screenShare", conn.peer)) {
+        conn.send(snapshotPerms());
+        return;
+      }
       setPeerSharing(conn.peer, Boolean(message.on));
       broadcast({ type: "sharing", id: conn.peer, on: Boolean(message.on) }, conn.peer);
     }
     if (message.type === "status") {
+      if (!canUse("statuses", conn.peer)) {
+        setPeerStatus(conn.peer, "");
+        broadcast({ type: "status", id: conn.peer, status: "" }, conn.peer);
+        conn.send(snapshotPerms());
+        return;
+      }
       const status = sanitizeStatus(message.status);
       setPeerStatus(conn.peer, status);
       broadcast({ type: "status", id: conn.peer, status }, conn.peer);
@@ -429,8 +645,12 @@
         callPeer(person.id);
       }
       for (const id of message.sharing || []) setPeerSharing(id, true);
+      if (message.perms) applyPermSnapshot(message.perms);
       refreshStatus();
       refreshChatUi();
+    }
+    if (message.type === "perms") {
+      applyPermSnapshot(message);
     }
     if (message.type === "peer-joined") {
       state.members.set(message.id, message.name || "Guest");
@@ -540,9 +760,15 @@
     if (state.privatePeerId === peerId) {
       state.privatePeerId = "";
     }
-    if (state.isHost && notifyHost) broadcast({ type: "peer-left", id: peerId });
+    if (state.personPerms.has(peerId)) state.personPerms.delete(peerId);
+    if (state.hostPeerId === peerId) state.hostPeerId = "";
+    if (state.isHost && notifyHost) {
+      broadcast({ type: "peer-left", id: peerId });
+      sendPerms();
+    }
     refreshStatus();
     refreshChatUi();
+    if (state.hostOpen) renderHostPanel();
   }
 
   function addLocalTile() {
@@ -647,14 +873,23 @@
   }
 
   function toggleMute() {
+    if (!canUse("microphone")) {
+      showCallError("The host blocked your microphone.");
+      return;
+    }
     state.muted = !state.muted;
     state.cameraStream?.getAudioTracks().forEach((track) => {
       track.enabled = !state.muted;
     });
     updateControlButtons();
+    showCallError("");
   }
 
   function toggleCamera() {
+    if (!canUse("camera")) {
+      showCallError("The host blocked your camera.");
+      return;
+    }
     const tracks = state.cameraStream?.getVideoTracks() || [];
     if (!tracks.length) return;
     state.cameraOff = !state.cameraOff;
@@ -663,6 +898,7 @@
     });
     updateControlButtons();
     updateLocalFallback();
+    showCallError("");
   }
 
   function canShareScreen() {
@@ -729,10 +965,18 @@
       await stopScreenShare();
       return;
     }
+    if (!canUse("screenShare")) {
+      showCallError("The host blocked screen share.");
+      return;
+    }
     await startScreenShare();
   }
 
   async function startScreenShare() {
+    if (!canUse("screenShare")) {
+      showCallError("The host blocked screen share.");
+      return;
+    }
     if (!canShareScreen()) {
       showCallError("This browser cannot share a screen. Try Chrome, Edge, or Firefox on a computer.");
       return;
@@ -804,16 +1048,27 @@
   }
 
   function updateControlButtons() {
-    muteBtn.setAttribute("aria-pressed", String(state.muted));
-    muteBtn.textContent = state.muted ? "Unmute" : "Mute";
-    camBtn.setAttribute("aria-pressed", String(state.cameraOff));
-    camBtn.textContent = state.cameraOff ? "Camera on" : "Camera off";
+    const micAllowed = canUse("microphone");
+    const camAllowed = canUse("camera");
+    const shareAllowed = canUse("screenShare");
+    const statusAllowed = canUse("statuses");
+    muteBtn.disabled = !micAllowed;
+    muteBtn.setAttribute("aria-pressed", String(state.muted || !micAllowed));
+    muteBtn.textContent = !micAllowed ? "Mic blocked" : (state.muted ? "Unmute" : "Mute");
+    camBtn.disabled = !camAllowed;
+    camBtn.setAttribute("aria-pressed", String(state.cameraOff || !camAllowed));
+    camBtn.textContent = !camAllowed ? "Camera blocked" : (state.cameraOff ? "Camera on" : "Camera off");
+    shareBtn.disabled = state.shareBusy || (!shareAllowed && !state.sharing);
     shareBtn.setAttribute("aria-pressed", String(state.sharing));
-    shareBtn.textContent = state.sharing ? "Stop sharing" : "Share screen";
+    shareBtn.textContent = !shareAllowed ? "Share blocked" : (state.sharing ? "Stop sharing" : "Share screen");
     chatBtn.setAttribute("aria-pressed", String(state.chatOpen));
+    statusBtn.disabled = !statusAllowed;
     statusBtn.setAttribute("aria-pressed", String(Boolean(state.status) || state.statusOpen));
     statusBtn.setAttribute("aria-expanded", String(state.statusOpen));
-    statusBtn.textContent = state.status ? "Status set" : "Status";
+    statusBtn.textContent = !statusAllowed ? "Status blocked" : (state.status ? "Status set" : "Status");
+    hostBtn.hidden = !state.isHost;
+    hostBtn.setAttribute("aria-pressed", String(state.hostOpen));
+    hostBtn.setAttribute("aria-expanded", String(state.hostOpen));
   }
 
   function renderStatusPresets() {
@@ -850,10 +1105,19 @@
   }
 
   function toggleStatusPanel() {
+    if (!canUse("statuses")) {
+      showCallError("The host blocked statuses.");
+      return;
+    }
     setStatusOpen(!state.statusOpen);
   }
 
   function applyLocalStatus(value) {
+    if (!canUse("statuses")) {
+      showCallError("The host blocked statuses.");
+      setStatusOpen(false);
+      return;
+    }
     state.status = sanitizeStatus(value);
     if (state.status) localStorage.setItem("samecode-status", state.status);
     else localStorage.removeItem("samecode-status");
@@ -874,6 +1138,10 @@
       button.setAttribute("aria-label", `Send ${sticker.label} sticker`);
       button.textContent = sticker.emoji;
       button.addEventListener("click", () => {
+        if (!canUse("stickers")) {
+          showCallError("The host blocked stickers.");
+          return;
+        }
         sendCurrentChat({ sticker: sticker.id });
         setStickerPicker(false);
       });
@@ -940,6 +1208,12 @@
   }
 
   function setChatMode(mode) {
+    if (mode === "private" && !canUse("privateChat")) {
+      showCallError("The host blocked private chat.");
+      state.chatMode = "room";
+      refreshChatUi();
+      return;
+    }
     state.chatMode = mode === "private" ? "private" : "room";
     if (state.chatMode === "private" && !state.privatePeerId) {
       const first = otherMembers()[0];
@@ -951,6 +1225,10 @@
   }
 
   function selectPrivatePeer(peerId) {
+    if (!canUse("privateChat")) {
+      showCallError("The host blocked private chat.");
+      return;
+    }
     state.chatMode = "private";
     state.privatePeerId = peerId;
     markVisibleChatRead();
@@ -959,6 +1237,10 @@
   }
 
   function toggleStickerPicker() {
+    if (!canUse("stickers")) {
+      showCallError("The host blocked stickers.");
+      return;
+    }
     setStickerPicker(stickerPicker.hidden);
   }
 
@@ -1046,6 +1328,34 @@
       chatTitle.textContent = "Room chat";
       chatInput.placeholder = "Message everyone";
       chatInput.disabled = false;
+    }
+
+    const roomAllowed = canUse("chat");
+    const privateAllowed = canUse("privateChat");
+    const stickersAllowed = canUse("stickers");
+    const canSend = state.chatMode === "private" ? privateAllowed && Boolean(state.privatePeerId) : roomAllowed;
+    chatTabPrivate.disabled = !privateAllowed;
+    stickerBtn.disabled = !stickersAllowed || !canSend;
+    chatInput.disabled = !canSend;
+    chatSendBtn.disabled = !canSend;
+    if (!canSend) {
+      if (state.chatMode === "private" && !privateAllowed) {
+        chatInput.placeholder = "Private chat is blocked";
+        chatLock.hidden = false;
+        chatLock.textContent = "The host blocked private chat.";
+      } else if (state.chatMode !== "private" && !roomAllowed) {
+        chatInput.placeholder = "Room chat is blocked";
+        chatLock.hidden = false;
+        chatLock.textContent = "The host blocked room chat.";
+      } else if (!stickersAllowed && !chatInput.value) {
+        chatLock.hidden = stickersAllowed;
+      }
+    } else if (!stickersAllowed) {
+      chatLock.hidden = false;
+      chatLock.textContent = "The host blocked stickers.";
+    } else {
+      chatLock.hidden = true;
+      chatLock.textContent = "";
     }
 
     renderChatLog();
@@ -1179,6 +1489,18 @@
     const cleanSticker = STICKER_IDS.has(sticker) ? sticker : "";
     if (!cleanText && !cleanSticker) return;
     if (!state.peer?.id) return;
+    if (state.chatMode === "private" && !canUse("privateChat")) {
+      showCallError("The host blocked private chat.");
+      return;
+    }
+    if (state.chatMode !== "private" && !canUse("chat")) {
+      showCallError("The host blocked room chat.");
+      return;
+    }
+    if (cleanSticker && !canUse("stickers")) {
+      showCallError("The host blocked stickers.");
+      return;
+    }
     if (state.chatMode === "private" && !state.privatePeerId) {
       showCallError("Pick a person for private chat first.");
       return;
@@ -1218,11 +1540,14 @@
     if (!state.isHost) return;
     const chat = sanitizeChat(message, fromId);
     if (!chat.text && !chat.sticker) return;
+    if (chat.sticker && !canUse("stickers", fromId)) return;
     if (chat.scope === "room") {
+      if (!canUse("chat", fromId)) return;
       if (fromId !== state.peer.id) receiveChat(chat);
       broadcast(chat, fromId);
       return;
     }
+    if (!canUse("privateChat", fromId)) return;
     if (!chat.to || chat.to === fromId) return;
     if (chat.to === state.peer.id) {
       receiveChat(chat);
@@ -1256,6 +1581,164 @@
       if (!local && !viewing) state.unreadRoom += 1;
     }
     refreshChatUi();
+  }
+
+  function setHostOpen(open) {
+    if (open && !state.isHost) return;
+    state.hostOpen = Boolean(open) && state.isHost;
+    hostPanel.hidden = !state.hostOpen;
+    if (state.hostOpen) renderHostPanel();
+    updateControlButtons();
+  }
+
+  function toggleHostPanel() {
+    if (!state.isHost) return;
+    setHostOpen(!state.hostOpen);
+  }
+
+  function setHostMode(mode) {
+    state.hostMode = mode === "person" ? "person" : "room";
+    if (state.hostMode === "person" && !state.hostPeerId) {
+      const first = otherMembers()[0];
+      if (first) state.hostPeerId = first[0];
+    }
+    renderHostPanel();
+  }
+
+  function renderHostPanel() {
+    if (!state.isHost) return;
+    hostTabRoom.setAttribute("aria-selected", String(state.hostMode === "room"));
+    hostTabPerson.setAttribute("aria-selected", String(state.hostMode === "person"));
+    const others = otherMembers();
+    hostPeople.hidden = state.hostMode !== "person";
+    hostPeople.innerHTML = "";
+
+    if (state.hostMode === "person") {
+      if (!others.length) {
+        const empty = document.createElement("p");
+        empty.className = "chat-empty";
+        empty.textContent = "Wait for someone to join, then grant or block features for that person.";
+        hostPeople.appendChild(empty);
+        hostPerms.innerHTML = "";
+        hostNote.textContent = "Person permissions appear after a guest joins.";
+        return;
+      }
+      if (!others.some(([id]) => id === state.hostPeerId)) {
+        state.hostPeerId = others[0][0];
+      }
+      for (const [id, name] of others) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "host-person";
+        button.setAttribute("aria-pressed", String(state.hostPeerId === id));
+        button.textContent = name;
+        button.addEventListener("click", () => {
+          state.hostPeerId = id;
+          renderHostPanel();
+        });
+        hostPeople.appendChild(button);
+      }
+      const personName = state.members.get(state.hostPeerId) || "this person";
+      hostNote.textContent = `Grant lets ${personName} use a feature even if it is off for everyone. Block stops only ${personName}.`;
+    } else {
+      hostNote.textContent = "Everyone follows these room switches unless you grant or block a person.";
+    }
+
+    hostPerms.innerHTML = "";
+    for (const feature of FEATURES) {
+      hostPerms.appendChild(renderHostPermRow(feature));
+    }
+  }
+
+  function renderHostPermRow(feature) {
+    const row = document.createElement("div");
+    row.className = "host-perm";
+    const top = document.createElement("div");
+    top.className = "host-perm-top";
+    const name = document.createElement("div");
+    name.className = "host-perm-name";
+    name.textContent = feature.label;
+    const stateEl = document.createElement("div");
+    stateEl.className = "host-perm-state";
+    top.append(name, stateEl);
+    row.appendChild(top);
+
+    const actions = document.createElement("div");
+    actions.className = "host-perm-actions";
+
+    if (state.hostMode === "room") {
+      const allowed = Boolean(state.roomPerms[feature.id]);
+      stateEl.textContent = allowed ? "On for guests" : "Off for guests";
+      stateEl.classList.add(allowed ? "on" : "off");
+      actions.appendChild(hostChoiceButton(allowed ? "Turn off" : "Turn on", true, () => {
+        setRoomFeature(feature.id, !allowed);
+      }, allowed ? "block" : ""));
+    } else {
+      const peerId = state.hostPeerId;
+      const override = state.personPerms.get(peerId) || {};
+      const hasOverride = typeof override[feature.id] === "boolean";
+      const allowed = canUse(feature.id, peerId);
+      const roomAllowed = Boolean(state.roomPerms[feature.id]);
+      if (!hasOverride) {
+        stateEl.textContent = roomAllowed ? "Using room: on" : "Using room: off";
+      } else {
+        stateEl.textContent = allowed ? "Granted for this person" : "Blocked for this person";
+      }
+      stateEl.classList.add(allowed ? "on" : "off");
+      actions.appendChild(hostChoiceButton("Use room", !hasOverride, () => setPersonFeature(peerId, feature.id, null)));
+      actions.appendChild(hostChoiceButton("Grant", hasOverride && override[feature.id] === true, () => setPersonFeature(peerId, feature.id, true)));
+      actions.appendChild(hostChoiceButton("Block", hasOverride && override[feature.id] === false, () => setPersonFeature(peerId, feature.id, false), "block"));
+    }
+
+    row.appendChild(actions);
+    return row;
+  }
+
+  function hostChoiceButton(label, pressed, onClick, extraClass = "") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `host-choice${extraClass ? ` ${extraClass}` : ""}`;
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(Boolean(pressed)));
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function setRoomFeature(feature, allowed) {
+    if (!state.isHost || !FEATURE_IDS.includes(feature)) return;
+    state.roomPerms[feature] = Boolean(allowed);
+    sendPerms();
+    enforceRemoteBlocks();
+    renderHostPanel();
+    refreshChatUi();
+  }
+
+  function setPersonFeature(peerId, feature, value) {
+    if (!state.isHost || !peerId || !FEATURE_IDS.includes(feature)) return;
+    const current = { ...(state.personPerms.get(peerId) || {}) };
+    if (value === null) delete current[feature];
+    else current[feature] = Boolean(value);
+    if (Object.keys(current).length) state.personPerms.set(peerId, current);
+    else state.personPerms.delete(peerId);
+    sendPerms();
+    enforceRemoteBlocks();
+    renderHostPanel();
+    refreshChatUi();
+  }
+
+  function enforceRemoteBlocks() {
+    if (!state.isHost) return;
+    for (const peerId of state.members.keys()) {
+      if (peerId === state.peer?.id) continue;
+      if (!canUse("screenShare", peerId) && state.sharingPeers.has(peerId)) {
+        setPeerSharing(peerId, false);
+        broadcast({ type: "sharing", id: peerId, on: false });
+      }
+      if (!canUse("statuses", peerId) && state.statuses.has(peerId)) {
+        setPeerStatus(peerId, "");
+        broadcast({ type: "status", id: peerId, status: "" });
+      }
+    }
   }
 
   async function copyText(text, button, resetLabel) {
@@ -1303,7 +1786,16 @@
     resetChatState();
     setChatOpen(false);
     setStatusOpen(false);
+    setHostOpen(false);
+    state.roomPerms = defaultPerms();
+    state.personPerms = new Map();
+    state.hostMode = "room";
+    state.hostPeerId = "";
+    hostBtn.hidden = true;
+    permBanner.hidden = true;
+    chatLock.hidden = true;
     updateControlButtons();
+    refreshPermissionUi();
 
     if (showHome) {
       callEl.hidden = true;
