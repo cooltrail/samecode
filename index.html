@@ -85,8 +85,10 @@
               Chat
               <span id="chat-badge" class="chat-badge" hidden>0</span>
             </button>
+            <button id="host-btn" class="ctrl ctrl-host" type="button" aria-pressed="false" aria-expanded="false" aria-controls="host-panel" hidden>Host</button>
             <button id="leave-btn" class="ctrl ctrl-leave" type="button">Leave</button>
           </div>
+          <p id="perm-banner" class="perm-banner" hidden></p>
         </div>
 
         <aside id="chat-panel" class="chat-panel" hidden>
@@ -111,15 +113,36 @@
 
           <div id="sticker-picker" class="sticker-picker" hidden></div>
 
+          <p id="chat-lock" class="chat-lock" hidden></p>
           <form id="chat-form" class="chat-form">
             <button id="sticker-btn" class="btn btn-ghost sticker-toggle" type="button" aria-expanded="false" aria-controls="sticker-picker">Stickers</button>
             <input id="chat-input" type="text" maxlength="400" placeholder="Message everyone" autocomplete="off" />
-            <button class="btn btn-primary chat-send" type="submit">Send</button>
+            <button id="chat-send-btn" class="btn btn-primary chat-send" type="submit">Send</button>
           </form>
         </aside>
       </div>
     </section>
   </main>
+
+  <div id="host-panel" class="host-panel" hidden>
+    <div class="host-card" role="dialog" aria-modal="true" aria-labelledby="host-title">
+      <div class="host-head">
+        <div>
+          <p class="eyebrow">Host controls</p>
+          <h2 id="host-title">Permissions</h2>
+        </div>
+        <button id="host-close-btn" class="btn btn-ghost" type="button">Close</button>
+      </div>
+      <p class="host-help">Turn features off for everyone, or pick one person to grant or block. You keep host access.</p>
+      <div class="host-tabs" role="tablist" aria-label="Permission target">
+        <button id="host-tab-room" class="host-tab" type="button" role="tab" aria-selected="true">Everyone</button>
+        <button id="host-tab-person" class="host-tab" type="button" role="tab" aria-selected="false">One person</button>
+      </div>
+      <div id="host-people" class="host-people" hidden></div>
+      <div id="host-perms" class="host-perms"></div>
+      <p id="host-note" class="host-note"></p>
+    </div>
+  </div>
 
   <div id="status-panel" class="status-panel" hidden>
     <div class="status-card" role="dialog" aria-modal="true" aria-labelledby="status-title">
