@@ -411,6 +411,36 @@ input:focus {
   color: var(--gold-2);
 }
 
+.ctrl-host[aria-pressed="true"] {
+  background: #3a3320;
+  color: var(--gold-2);
+}
+
+.ctrl:disabled,
+.btn:disabled,
+.sticker-choice:disabled,
+.status-choice:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  filter: none;
+}
+
+.perm-banner,
+.chat-lock {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #3d2a22;
+  color: #ffd2c8;
+  font-size: 0.92rem;
+  text-align: center;
+}
+
+.chat-lock {
+  margin: 0 16px 10px;
+  text-align: left;
+}
+
 .chat-badge {
   position: absolute;
   top: -6px;
@@ -684,6 +714,7 @@ input:focus {
   min-width: 88px;
 }
 
+.host-panel,
 .status-panel {
   position: fixed;
   inset: 0;
@@ -692,6 +723,156 @@ input:focus {
   place-items: center;
   padding: 16px;
   background: rgba(8, 10, 8, 0.62);
+}
+
+.host-card {
+  width: min(520px, 100%);
+  max-height: min(86vh, 720px);
+  overflow: auto;
+  background: color-mix(in srgb, var(--bg-2) 92%, black);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 20px;
+  box-shadow: var(--shadow);
+}
+
+.host-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.host-head h2 {
+  font-size: 1.45rem;
+}
+
+.host-help,
+.host-note {
+  margin: 0 0 14px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.host-note {
+  margin: 12px 0 0;
+}
+
+.host-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.host-tab {
+  border: 1px solid var(--line);
+  background: #161c14;
+  color: var(--muted);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.host-tab[aria-selected="true"] {
+  background: #2b3826;
+  color: var(--text);
+  border-color: #4a5d40;
+}
+
+.host-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.host-person {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 16px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.host-person[aria-pressed="true"] {
+  background: #3a3320;
+  border-color: var(--gold);
+  color: var(--gold-2);
+}
+
+.host-perms {
+  display: grid;
+  gap: 10px;
+}
+
+.host-perm {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.host-perm-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.host-perm-name {
+  font-weight: 600;
+}
+
+.host-perm-state {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.host-perm-state.on {
+  color: var(--ok);
+}
+
+.host-perm-state.off {
+  color: #ffb2a6;
+}
+
+.host-perm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.host-choice {
+  border: 1px solid var(--line);
+  background: #161c14;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.host-choice[aria-pressed="true"] {
+  background: #3a3320;
+  border-color: var(--gold);
+  color: var(--gold-2);
+}
+
+.host-choice.block[aria-pressed="true"] {
+  background: #3d2a22;
+  border-color: var(--danger);
+  color: #ffd2c8;
 }
 
 .status-card {
@@ -792,11 +973,13 @@ input:focus {
     display: inline-flex;
   }
 
+  .host-panel,
   .status-panel {
     place-items: end stretch;
     padding: 0;
   }
 
+  .host-card,
   .status-card {
     width: 100%;
     border-radius: 22px 22px 0 0;
