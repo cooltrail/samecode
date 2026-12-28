@@ -27,7 +27,7 @@
       <div class="hero">
         <p class="eyebrow">Private room calls</p>
         <h1>Make a room.<br />Share the code.<br />Get on the call.</h1>
-        <p class="lede">Anyone with the same code can join. Video, voice, chat, statuses, and screen share stay between the people in the room.</p>
+        <p class="lede">Create a room with a random code. Share the code, and the meeting pass if you set one. Video, voice, chat, statuses, and screen share stay between the people in the room.</p>
       </div>
 
       <div class="actions">
@@ -39,15 +39,26 @@
         <div class="action-grid">
           <article class="card">
             <h2>Create a room</h2>
-            <p>Get a short code. Send it to whoever should join.</p>
+            <p>SameCode makes a random code for you. You cannot pick the code. Send that code to whoever should join.</p>
+            <label class="field">
+              <span>Meeting pass (optional)</span>
+              <input id="create-pass-input" type="password" maxlength="32" placeholder="Leave blank for no pass" autocomplete="new-password" />
+            </label>
+            <p class="card-note">If you set a pass, guests need it to join. Share the pass separately from the code. The share link never includes the pass.</p>
+            <div class="create-presets">
+              <p class="preset-label">Host controls for guests</p>
+              <p class="card-note">These switches apply as soon as the room starts. You can still change them later in Host.</p>
+              <div id="create-preset-list" class="create-preset-list"></div>
+            </div>
             <button id="create-btn" class="btn btn-primary" type="button">Create room</button>
           </article>
 
           <article class="card">
             <h2>Join with a code</h2>
-            <p>Type the code you were given and hop on the call.</p>
+            <p>Type the random code you were given. If the host set a meeting pass, enter that too.</p>
             <form id="join-form" class="join-form">
               <input id="code-input" type="text" maxlength="8" placeholder="K7M2QP" autocomplete="off" spellcheck="false" />
+              <input id="join-pass-input" type="password" maxlength="32" placeholder="Meeting pass, if asked" autocomplete="off" />
               <button class="btn btn-secondary" type="submit">Join call</button>
             </form>
           </article>
@@ -66,6 +77,10 @@
             <button id="copy-btn" class="btn btn-ghost" type="button">Copy code</button>
             <button id="copy-link-btn" class="btn btn-ghost" type="button">Copy link</button>
           </div>
+          <p id="room-pass-line" class="room-pass-line" hidden>
+            Meeting pass: <strong id="room-pass-value"></strong>
+            <button id="copy-pass-btn" class="btn btn-ghost" type="button">Copy pass</button>
+          </p>
         </div>
         <p id="status-line" class="status-line">Connecting…</p>
       </div>
