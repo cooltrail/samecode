@@ -192,8 +192,76 @@ input:focus {
   margin: 8px 0 16px;
 }
 
+.card .field {
+  margin-bottom: 10px;
+}
+
+.card-note {
+  margin: 0 0 14px !important;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.create-presets {
+  margin: 4px 0 16px;
+}
+
+.preset-label {
+  margin: 0 0 6px !important;
+  color: var(--text) !important;
+  font-weight: 600;
+}
+
+.create-preset-list {
+  display: grid;
+  gap: 8px;
+}
+
+.create-preset {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #161c14;
+}
+
+.create-preset-name {
+  font-weight: 600;
+}
+
+.create-preset-toggle {
+  border: 1px solid var(--line);
+  background: #2b3826;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 8px 12px;
+  min-width: 72px;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.create-preset-toggle[aria-pressed="false"] {
+  background: #3d2a22;
+  border-color: var(--danger);
+  color: #ffd2c8;
+}
+
 .join-form {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr;
+}
+
+.join-form .btn-secondary {
+  width: 100%;
+}
+
+#join-pass-input,
+#create-pass-input {
+  letter-spacing: 0.04em;
 }
 
 .btn,
@@ -264,6 +332,20 @@ input:focus {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+
+.room-pass-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.room-pass-line strong {
+  color: var(--gold-2);
+  letter-spacing: 0.08em;
 }
 
 .status-line {
@@ -947,8 +1029,13 @@ input:focus {
     display: none;
   }
 
-  .join-form {
-    grid-template-columns: 1fr;
+  .create-preset {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .create-preset-toggle {
+    width: 100%;
   }
 
   .ctrl {
